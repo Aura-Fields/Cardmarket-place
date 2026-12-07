@@ -1,0 +1,68 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --carbon: #0B0B0C;
+  --obsidian: #121214;
+  --amethyst: #8B5CF6;
+}
+
+html,
+body {
+  background-color: var(--carbon);
+  color: #F4F4F5;
+}
+
+/* Thin glowing gradient border used on every card */
+.card-frame {
+  position: relative;
+  border-radius: 1rem;
+  padding: 1px;
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.9), rgba(139, 92, 246, 0.05));
+}
+
+.card-frame > .card-inner {
+  border-radius: calc(1rem - 1px);
+  background: var(--obsidian);
+  height: 100%;
+  width: 100%;
+}
+
+.focus-ring:focus-visible {
+  outline: 2px solid var(--amethyst);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* Remove a seta padrão do <details> no Chrome, Safari e Firefox */
+summary::-webkit-details-marker {
+  display: none;
+}
+summary {
+  list-style: none;
+}
+
+/* Globais para Efeito 3D de Carta */
+.perspective-1000 {
+  perspective: 1000px;
+}
+
+.transform-style-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}

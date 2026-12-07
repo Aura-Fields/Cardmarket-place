@@ -1,0 +1,163 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum CardOrientation {
+  PORTRAIT
+  LANDSCAPE
+}
+
+enum PaymentMethod {
+  STRIPE
+  SOLANA
+}
+
+enum PoolStatus {
+  OPEN
+  RESOLVED_YES
+  RESOLVED_NO
+  CANCELLED
+}
+
+enum NotificationType {
+  FOLLOW
+  FOLLOWED_PURCHASE
+  FOLLOWED_PREDICTION
+}
+
+model User {
+  id            String          @id @default(uuid())
+  email         String          @unique
+  name          String?
+  role          Role            @default(USER)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @default(now()) @updatedAt
+  purchases     PurchaseLog[]
+  bets          PredictionBet[]
+  followers     Follow[]        @relation("UserFollowers")
+  following     Follow[]        @relation("UserFollowing")
+  notifications Notification[]  @relation("UserNotifications")
+}
+
+model Card {
+  id           String          @id @default(uuid())
+  title        String
+  description  String
+  imageUrl     String
+  orientation  CardOrientation @default(PORTRAIT)
+  size         String          @default("STANDARD")
+  isActive     Boolean         @default(true)
+  isSold       Boolean         @default(false)
+  soldPriceUsd Float?
+  ownerAddress String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  purchases    PurchaseLog[]
+}
+
+model PurchaseLog {
+  id            String        @id @default(uuid())
+  userId        String
+  cardId        String
+  priceUsd      Float
+  solAmount     Float?
+  paymentMethod PaymentMethod
+  txSignature   String?
+  purchasedAt   DateTime      @default(now())
+  buyReason     String?
+  targetDate    String?
+
+  user           User            @relation(fields: [userId], references: [id])
+  card           Card            @relation(fields: [cardId], references: [id])
+  predictionPool PredictionPool?
+}
+
+model FaqItem {
+  id        String   @id @default(uuid())
+  question  String
+  answer    String
+  imageUrl  String?
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+}
+
+model FAQ {
+  id          String   @id @default(cuid())
+  question    String
+  answer      String
+  category    String   @default("General")
+  order       Int      @default(0)
+  isPublished Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model PredictionPool {
+  id          String     @id @default(cuid())
+  purchaseId  String     @unique
+  targetPrice Float?
+  totalYes    Float      @default(0)
+  totalNo     Float      @default(0)
+  status      PoolStatus @default(OPEN)
+  resolvedAt  DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  purchase PurchaseLog     @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  bets     PredictionBet[]
+}
+
+model PredictionBet {
+  id        String         @id @default(cuid())
+  poolId    String
+  userId    String
+  choice    String
+  amount    Float          @default(0)
+  createdAt DateTime       @default(now())
+
+  pool PredictionPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  user User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([poolId, userId])
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followingId])
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipientId String
+  actorId     String
+  type        NotificationType
+  title       String
+  message     String
+  link        String?
+  isRead      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+
+  recipient User @relation("UserNotifications", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, createdAt])
+}
