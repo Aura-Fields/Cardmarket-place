@@ -6,6 +6,29 @@ import nacl from "tweetnacl";
 import bs58 from "bs58";
 import { prisma } from "@/lib/prisma";
 
+async function migrateWalletPurchasesToUser(primaryUserId: string, publicKey: string) {
+  const walletLocalEmail = `${publicKey}@wallet.local`;
+  const walletSolanaEmail = `${publicKey}@wallet.solana`;
+
+  const legacyWalletUsers = await prisma.user.findMany({
+    where: {
+      OR: [
+        { email: { in: [walletLocalEmail, walletSolanaEmail] } },
+        { walletAddress: publicKey },
+      ],
+      id: { not: primaryUserId },
+    },
+    select: { id: true },
+  });
+
+  if (legacyWalletUsers.length > 0) {
+    await prisma.purchaseLog.updateMany({
+      where: { userId: { in: legacyWalletUsers.map((u) => u.id) } },
+      data: { userId: primaryUserId },
+    });
+  }
+}
+
 export const authOptions: NextAuthOptions = {
   providers: [
     GoogleProvider({
@@ -33,9 +56,8 @@ export const authOptions: NextAuthOptions = {
         if (!verified) return null;
 
         const walletLocalEmail = `${credentials.publicKey}@wallet.local`;
-        const walletSolanaEmail = `${credentials.publicKey}@wallet.solana`;
-
         const currentEmail = credentials.currentEmail?.trim();
+
         if (
           currentEmail &&
           !currentEmail.endsWith("@wallet.local") &&
@@ -43,36 +65,29 @@ export const authOptions: NextAuthOptions = {
         ) {
           const primaryUser = await prisma.user.upsert({
             where: { email: currentEmail },
-            update: {},
-            create: { email: currentEmail },
-          });
-
-          const legacyWalletUsers = await prisma.user.findMany({
-            where: {
-              email: { in: [walletLocalEmail, walletSolanaEmail] },
-              id: { not: primaryUser.id },
+            update: { walletAddress: credentials.publicKey },
+            create: {
+              email: currentEmail,
+              walletAddress: credentials.publicKey,
             },
-            select: { id: true },
           });
 
-          if (legacyWalletUsers.length > 0) {
-            await prisma.purchaseLog.updateMany({
-              where: { userId: { in: legacyWalletUsers.map((u) => u.id) } },
-              data: { userId: primaryUser.id },
-            });
-          }
+          await migrateWalletPurchasesToUser(primaryUser.id, credentials.publicKey);
 
           return {
             id: primaryUser.id,
             email: primaryUser.email,
-            name: primaryUser.email,
+            name: primaryUser.name || primaryUser.email,
           };
         }
 
         const walletUser = await prisma.user.upsert({
           where: { email: walletLocalEmail },
-          update: {},
-          create: { email: walletLocalEmail },
+          update: { walletAddress: credentials.publicKey },
+          create: {
+            email: walletLocalEmail,
+            walletAddress: credentials.publicKey,
+          },
         });
 
         return {
@@ -88,6 +103,23 @@ export const authOptions: NextAuthOptions = {
     signIn: "/",
   },
   callbacks: {
+    async signIn({ user, account }) {
+      if (account?.provider === "google" && user?.email) {
+        try {
+          const existingUser = await prisma.user.findUnique({
+            where: { email: user.email },
+            select: { id: true, walletAddress: true },
+          });
+
+          if (existingUser?.walletAddress) {
+            await migrateWalletPurchasesToUser(existingUser.id, existingUser.walletAddress);
+          }
+        } catch {
+          // Evita bloquear o login em caso de instabilidade temporária no banco
+        }
+      }
+      return true;
+    },
     async jwt({ token, user }) {
       if (user) {
         if (user.email) token.email = user.email;
