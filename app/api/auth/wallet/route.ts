@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
@@ -22,18 +24,43 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid wallet signature" }, { status: 401 });
     }
 
-    // 2. Garantir ou criar o usuário no seu banco de dados atrelado à Wallet Address
-    let user = await prisma.user.findFirst({
-      where: { email: `${publicKey}@wallet.solana` }, // Usa o endereço como identificador único
-    });
+    const walletEmail = `${publicKey}@wallet.solana`;
+    const session = await getServerSession(authOptions);
 
-    if (!user) {
-      user = await prisma.user.create({
-        data: {
-          email: `${publicKey}@wallet.solana`,
-          role: "USER",
-        },
+    let user = null;
+
+    // 2. Se já existe sessão ativa (ex.: Google), vincula e migra compras para esse User
+    if (session?.user?.email) {
+      user = await prisma.user.findUnique({
+        where: { email: session.user.email },
       });
+
+      const walletUser = await prisma.user.findFirst({
+        where: { email: walletEmail },
+      });
+
+      if (user && walletUser && walletUser.id !== user.id) {
+        await prisma.purchaseLog.updateMany({
+          where: { userId: walletUser.id },
+          data: { userId: user.id },
+        });
+      }
+    }
+
+    // 3. Caso não haja sessão ativa, busca ou cria o usuário da carteira
+    if (!user) {
+      user = await prisma.user.findFirst({
+        where: { email: walletEmail },
+      });
+
+      if (!user) {
+        user = await prisma.user.create({
+          data: {
+            email: walletEmail,
+            role: "USER",
+          },
+        });
+      }
     }
 
     return NextResponse.json({

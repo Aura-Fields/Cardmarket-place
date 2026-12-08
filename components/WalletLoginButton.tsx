@@ -1,22 +1,14 @@
 "use client";
 
 import { useWallet } from "@solana/wallet-adapter-react";
+import { signIn, useSession } from "next-auth/react";
 import bs58 from "bs58";
-import { useState, useMemo } from "react";
-import { createClient } from "@supabase/supabase-js";
+import { useState } from "react";
 
 export function WalletLoginButton() {
   const { publicKey, signMessage, connected } = useWallet();
+  const { data: session } = useSession();
   const [loading, setLoading] = useState(false);
-
-  const supabase = useMemo(
-    () =>
-      createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co",
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-key"
-      ),
-    []
-  );
 
   const handleWalletLogin = async () => {
     if (!publicKey || !signMessage) {
@@ -27,38 +19,24 @@ export function WalletLoginButton() {
     try {
       setLoading(true);
 
-      // 1. Mensagem de desafio
       const messageText = `Sign in to Card Marketplace with wallet: ${publicKey.toBase58()}`;
       const encodedMessage = new TextEncoder().encode(messageText);
 
-      // 2. Assinatura da carteira
       const signature = await signMessage(encodedMessage);
       const signatureBase58 = bs58.encode(signature);
 
-      // 3. Validação no backend e geração da sessão Supabase
-      const res = await fetch("/api/auth/wallet", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          publicKey: publicKey.toBase58(),
-          signature: signatureBase58,
-          message: messageText,
-        }),
+      const res = await signIn("solana", {
+        publicKey: publicKey.toBase58(),
+        signature: signatureBase58,
+        message: messageText,
+        currentEmail: session?.user?.email || "",
+        redirect: false,
       });
 
-      const data = await res.json();
-
-      if (data.success && data.session) {
-        // 4. Grava a sessão do Supabase no navegador
-        await supabase.auth.setSession({
-          access_token: data.session.access_token,
-          refresh_token: data.session.refresh_token,
-        });
-
-        alert("Successfully authenticated with wallet!");
+      if (res?.ok) {
         window.location.reload();
       } else {
-        alert(`Authentication failed: ${data.error || "Unknown error"}`);
+        alert(`Authentication failed: ${res?.error || "Unknown error"}`);
       }
     } catch (err: any) {
       console.error("Sign in failed:", err);
@@ -76,7 +54,11 @@ export function WalletLoginButton() {
       disabled={loading}
       className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-semibold rounded-lg shadow-md transition-all duration-200 disabled:opacity-50"
     >
-      {loading ? "Authenticating..." : "Sign In with Wallet"}
+      {loading
+        ? "Authenticating..."
+        : session?.user?.email
+        ? "Link Wallet to Account"
+        : "Sign In with Wallet"}
     </button>
   );
 }

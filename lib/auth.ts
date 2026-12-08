@@ -12,8 +12,6 @@ export const authOptions: NextAuthOptions = {
       clientId: process.env.GOOGLE_CLIENT_ID as string,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
     }),
-    // Sign-In With Solana: the wallet signs a static message,
-    // we verify the signature server-side before issuing a session.
     CredentialsProvider({
       id: "solana",
       name: "Solana Wallet",
@@ -21,6 +19,7 @@ export const authOptions: NextAuthOptions = {
         publicKey: { label: "Public Key", type: "text" },
         signature: { label: "Signature", type: "text" },
         message: { label: "Message", type: "text" },
+        currentEmail: { label: "Current Session Email", type: "text" },
       },
       async authorize(credentials) {
         if (!credentials?.publicKey || !credentials?.signature || !credentials?.message) {
@@ -33,9 +32,54 @@ export const authOptions: NextAuthOptions = {
         const verified = nacl.sign.detached.verify(messageBytes, signatureBytes, publicKeyBytes);
         if (!verified) return null;
 
-        // Wallet address doubles as the unique "email" identity for wallet-only users.
-        const pseudoEmail = `${credentials.publicKey}@wallet.local`;
-        return { id: credentials.publicKey, email: pseudoEmail, name: credentials.publicKey };
+        const walletLocalEmail = `${credentials.publicKey}@wallet.local`;
+        const walletSolanaEmail = `${credentials.publicKey}@wallet.solana`;
+
+        const currentEmail = credentials.currentEmail?.trim();
+        if (
+          currentEmail &&
+          !currentEmail.endsWith("@wallet.local") &&
+          !currentEmail.endsWith("@wallet.solana")
+        ) {
+          const primaryUser = await prisma.user.upsert({
+            where: { email: currentEmail },
+            update: {},
+            create: { email: currentEmail },
+          });
+
+          const legacyWalletUsers = await prisma.user.findMany({
+            where: {
+              email: { in: [walletLocalEmail, walletSolanaEmail] },
+              id: { not: primaryUser.id },
+            },
+            select: { id: true },
+          });
+
+          if (legacyWalletUsers.length > 0) {
+            await prisma.purchaseLog.updateMany({
+              where: { userId: { in: legacyWalletUsers.map((u) => u.id) } },
+              data: { userId: primaryUser.id },
+            });
+          }
+
+          return {
+            id: primaryUser.id,
+            email: primaryUser.email,
+            name: primaryUser.email,
+          };
+        }
+
+        const walletUser = await prisma.user.upsert({
+          where: { email: walletLocalEmail },
+          update: {},
+          create: { email: walletLocalEmail },
+        });
+
+        return {
+          id: walletUser.id,
+          email: walletUser.email,
+          name: credentials.publicKey,
+        };
       },
     }),
   ],
@@ -50,7 +94,7 @@ export const authOptions: NextAuthOptions = {
         if (user.id) token.uid = user.id;
       }
 
-      if (!token.uid && token.email) {
+      if (token.email) {
         try {
           const dbUser = await prisma.user.findUnique({
             where: { email: String(token.email) },
