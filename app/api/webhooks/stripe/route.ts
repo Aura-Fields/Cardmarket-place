@@ -95,6 +95,29 @@ async function notifyFollowersOnStripePurchase(params: {
   }
 }
 
+async function migrateLinkedWalletPurchases(primaryUserId: string, walletAddress: string) {
+  const walletLocalEmail = `${walletAddress}@wallet.local`;
+  const walletSolanaEmail = `${walletAddress}@wallet.solana`;
+
+  const legacyWalletUsers = await prisma.user.findMany({
+    where: {
+      OR: [
+        { email: { in: [walletLocalEmail, walletSolanaEmail] } },
+        { walletAddress },
+      ],
+      id: { not: primaryUserId },
+    },
+    select: { id: true },
+  });
+
+  if (legacyWalletUsers.length > 0) {
+    await prisma.purchaseLog.updateMany({
+      where: { userId: { in: legacyWalletUsers.map((u) => u.id) } },
+      data: { userId: primaryUserId },
+    });
+  }
+}
+
 export async function POST(req: NextRequest) {
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
   const signature = req.headers.get("stripe-signature");
@@ -175,6 +198,10 @@ export async function POST(req: NextRequest) {
             name: session.customer_details?.name || userEmail.split("@")[0],
           },
         });
+      }
+
+      if (user.walletAddress) {
+        await migrateLinkedWalletPurchases(user.id, user.walletAddress);
       }
 
       const existingPurchase = await prisma.purchaseLog.findFirst({
