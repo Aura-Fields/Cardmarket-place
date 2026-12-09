@@ -55,7 +55,8 @@ async function notifyFollowersOnNewPrediction(params: {
 export async function PATCH(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
+    const rawEmail = session?.user?.email?.trim();
+    if (!rawEmail) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
@@ -76,8 +77,13 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email: session.user.email },
+    const user = await prisma.user.findFirst({
+      where: {
+        email: {
+          equals: rawEmail,
+          mode: "insensitive",
+        },
+      },
     });
 
     if (!user) {
@@ -97,8 +103,15 @@ export async function PATCH(req: NextRequest) {
 
     const existingPool = await prisma.predictionPool.findUnique({
       where: { purchaseId: purchaseLog.id },
-      select: { id: true },
+      select: { id: true, status: true },
     });
+
+    if (existingPool && existingPool.status !== "OPEN") {
+      return NextResponse.json(
+        { error: "Prediction pool is already locked or resolved" },
+        { status: 400 }
+      );
+    }
 
     const updatedPurchase = await prisma.purchaseLog.update({
       where: { id: purchaseId },
