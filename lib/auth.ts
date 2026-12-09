@@ -56,7 +56,7 @@ export const authOptions: NextAuthOptions = {
         if (!verified) return null;
 
         const walletLocalEmail = `${credentials.publicKey}@wallet.local`;
-        const currentEmail = credentials.currentEmail?.trim();
+        const currentEmail = credentials.currentEmail?.trim().toLowerCase();
 
         if (
           currentEmail &&
@@ -105,38 +105,59 @@ export const authOptions: NextAuthOptions = {
   callbacks: {
     async signIn({ user, account }) {
       if (account?.provider === "google" && user?.email) {
+        const normalizedEmail = user.email.trim().toLowerCase();
         try {
-          const existingUser = await prisma.user.findUnique({
-            where: { email: user.email },
+          const dbUser = await prisma.user.upsert({
+            where: { email: normalizedEmail },
+            update: {
+              name: user.name || undefined,
+            },
+            create: {
+              email: normalizedEmail,
+              name: user.name || normalizedEmail.split("@")[0],
+            },
             select: { id: true, walletAddress: true },
           });
 
-          if (existingUser?.walletAddress) {
-            await migrateWalletPurchasesToUser(existingUser.id, existingUser.walletAddress);
+          user.id = dbUser.id;
+          user.email = normalizedEmail;
+
+          if (dbUser.walletAddress) {
+            await migrateWalletPurchasesToUser(dbUser.id, dbUser.walletAddress);
           }
-        } catch {
-          // Evita bloquear o login em caso de instabilidade temporária no banco
+        } catch (err) {
+          console.error("Error syncing Google user on signIn:", err);
         }
       }
       return true;
     },
     async jwt({ token, user }) {
-      if (user) {
-        if (user.email) token.email = user.email;
-        if (user.id) token.uid = user.id;
+      if (user?.email) {
+        token.email = user.email.trim().toLowerCase();
+      }
+      if (user?.id) {
+        token.uid = user.id;
       }
 
       if (token.email) {
+        const normalizedEmail = String(token.email).trim().toLowerCase();
+        token.email = normalizedEmail;
         try {
-          const dbUser = await prisma.user.findUnique({
-            where: { email: String(token.email) },
+          const dbUser = await prisma.user.findFirst({
+            where: {
+              email: {
+                equals: normalizedEmail,
+                mode: "insensitive",
+              },
+            },
             select: { id: true },
           });
+
           if (dbUser?.id) {
             token.uid = dbUser.id;
           }
         } catch {
-          // Evita quebrar a sessão em caso de oscilação de rede com o banco
+          // Mantém token atual em caso de oscilação de rede com o banco
         }
       }
 
