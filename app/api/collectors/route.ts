@@ -1,6 +1,8 @@
 export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 function formatPublicAlias(id: string): string {
@@ -12,7 +14,26 @@ function formatPublicAlias(id: string): string {
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const followerId = searchParams.get("followerId")?.trim() || "";
+    let followerId = searchParams.get("followerId")?.trim() || "";
+
+    if (!followerId) {
+      const session = await getServerSession(authOptions);
+      const email = session?.user?.email?.trim().toLowerCase();
+      if (email) {
+        const sessionUser = await prisma.user.findFirst({
+          where: {
+            email: {
+              equals: email,
+              mode: "insensitive",
+            },
+          },
+          select: { id: true },
+        });
+        if (sessionUser?.id) {
+          followerId = sessionUser.id;
+        }
+      }
+    }
 
     const users = await prisma.user.findMany({
       select: {

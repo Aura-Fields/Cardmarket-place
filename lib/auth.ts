@@ -165,7 +165,33 @@ export const authOptions: NextAuthOptions = {
     },
     async session({ session, token }) {
       if (session.user) {
-        session.user.email = token.email as string;
+        const normalizedEmail =
+          typeof token.email === "string"
+            ? token.email.trim().toLowerCase()
+            : session.user.email?.trim().toLowerCase();
+
+        if (normalizedEmail) {
+          session.user.email = normalizedEmail;
+          try {
+            const dbUser = await prisma.user.findFirst({
+              where: {
+                email: {
+                  equals: normalizedEmail,
+                  mode: "insensitive",
+                },
+              },
+              select: { id: true },
+            });
+
+            if (dbUser?.id) {
+              (session.user as { id?: string }).id = dbUser.id;
+              return session;
+            }
+          } catch {
+            // Fallback para token.uid se houver oscilação momentânea no banco
+          }
+        }
+
         (session.user as { id?: string }).id =
           (token.uid as string | undefined) || token.sub;
       }
