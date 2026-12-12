@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
@@ -9,6 +12,23 @@ export async function GET(req: Request) {
 
     if (!userIdParam) {
       return NextResponse.json([]);
+    }
+
+    const session = await getServerSession(authOptions);
+    const sessionEmail = session?.user?.email?.trim().toLowerCase();
+
+    let voterUserId: string | null = null;
+    if (sessionEmail) {
+      const sessionUser = await prisma.user.findFirst({
+        where: {
+          email: {
+            equals: sessionEmail,
+            mode: "insensitive",
+          },
+        },
+        select: { id: true },
+      });
+      voterUserId = sessionUser?.id || null;
     }
 
     const purchases = await prisma.purchaseLog.findMany({
@@ -27,12 +47,40 @@ export async function GET(req: Request) {
             id: true,
           },
         },
-        predictionPool: true,
+        predictionPool: {
+          include: voterUserId
+            ? {
+                bets: {
+                  where: { userId: voterUserId },
+                  select: { choice: true },
+                  take: 1,
+                },
+              }
+            : false,
+        },
       },
       orderBy: { purchasedAt: "desc" },
     });
 
-    return NextResponse.json(purchases);
+    const formatted = purchases.map((p: any) => {
+      const pool = p.predictionPool;
+      const userVote = Array.isArray(pool?.bets) && pool.bets[0]?.choice
+        ? pool.bets[0].choice
+        : null;
+
+      return {
+        ...p,
+        predictionPool: pool
+          ? {
+              ...pool,
+              userVote,
+              bets: undefined,
+            }
+          : null,
+      };
+    });
+
+    return NextResponse.json(formatted);
   } catch (error: any) {
     console.error("Error fetching collection:", error);
     return NextResponse.json(

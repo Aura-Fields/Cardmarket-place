@@ -35,17 +35,16 @@ export default function CollectionPage() {
 
   const currentWalletUser = publicKey ? publicKey.toString() : "";
   const sessionUserId = (session?.user as { id?: string } | undefined)?.id || "";
-  const currentActorId = currentWalletUser || sessionUserId;
+  const currentActorId = sessionUserId || currentWalletUser;
 
   const isOwner =
-    (currentWalletUser !== "" && currentWalletUser.toLowerCase() === userId.toLowerCase()) ||
-    (sessionUserId !== "" && sessionUserId.toLowerCase() === userId.toLowerCase());
+    (sessionUserId !== "" && sessionUserId.toLowerCase() === userId.toLowerCase()) ||
+    (currentWalletUser !== "" && currentWalletUser.toLowerCase() === userId.toLowerCase());
 
   const [cards, setCards] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<CollectionFilter>("ALL");
 
-  // Estado do sistema de Follow
   const [isFollowing, setIsFollowing] = useState(false);
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
@@ -56,7 +55,9 @@ export default function CollectionPage() {
       if (!userId) return;
       try {
         setLoading(true);
-        const res = await fetch(`/api/purchases/me?userId=${encodeURIComponent(userId)}`);
+        const res = await fetch(`/api/purchases/me?userId=${encodeURIComponent(userId)}`, {
+          cache: "no-store",
+        });
 
         if (res.ok) {
           const data = await res.json();
@@ -67,7 +68,8 @@ export default function CollectionPage() {
 
             return {
               id: item.id || rawCard.id,
-              title: item.cardTitle || rawCard.title || rawCard.name || item.title || "Untitled Card",
+              title:
+                item.cardTitle || rawCard.title || rawCard.name || item.title || "Untitled Card",
               imageUrl:
                 item.cardImage ||
                 item.cardImageUrl ||
@@ -110,7 +112,7 @@ export default function CollectionPage() {
           query.set("followerId", currentActorId);
         }
 
-        const res = await fetch(`/api/follow?${query.toString()}`);
+        const res = await fetch(`/api/follow?${query.toString()}`, { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
           setIsFollowing(Boolean(data.isFollowing));
@@ -209,7 +211,6 @@ export default function CollectionPage() {
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 p-8">
       <main className="max-w-6xl mx-auto space-y-6">
-        {/* Back Link */}
         <div>
           <Link
             href="/leaderboard"
@@ -220,7 +221,6 @@ export default function CollectionPage() {
           </Link>
         </div>
 
-        {/* User Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 bg-zinc-900/40 border border-zinc-800 rounded-xl">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-sm font-mono font-bold text-amber-400 shrink-0">
@@ -284,7 +284,6 @@ export default function CollectionPage() {
           </div>
         </div>
 
-        {/* Collector Performance Summary */}
         {!loading && cards.length > 0 && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
             <div className="p-4 bg-zinc-900/50 border border-zinc-800 rounded-xl">
@@ -334,7 +333,6 @@ export default function CollectionPage() {
           </div>
         )}
 
-        {/* Collection Grid & Filters */}
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h2 className="text-xl font-semibold">Acquired Cards</h2>
@@ -392,6 +390,7 @@ export default function CollectionPage() {
                       predictionPoolId={card.predictionPool.id}
                       initialYesVotes={card.predictionPool.totalYes || 0}
                       initialNoVotes={card.predictionPool.totalNo || 0}
+                      userExistingVote={card.predictionPool.userVote || null}
                     />
                   )}
                 </div>

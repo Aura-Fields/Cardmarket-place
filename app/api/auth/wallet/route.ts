@@ -13,50 +13,76 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing parameters" }, { status: 400 });
     }
 
-    // 1. Validar a assinatura da carteira (Solana / Ed25519)
     const signatureUint8 = bs58.decode(signature);
     const messageUint8 = new TextEncoder().encode(message);
     const pubKeyUint8 = bs58.decode(publicKey);
 
     const isValid = nacl.sign.detached.verify(messageUint8, signatureUint8, pubKeyUint8);
-
     if (!isValid) {
       return NextResponse.json({ error: "Invalid wallet signature" }, { status: 401 });
     }
 
-    const walletEmail = `${publicKey}@wallet.solana`;
+    const walletSolanaEmail = `${publicKey}@wallet.solana`;
+    const walletLocalEmail = `${publicKey}@wallet.local`;
     const session = await getServerSession(authOptions);
+    const sessionEmail = session?.user?.email?.trim().toLowerCase();
 
     let user = null;
 
-    // 2. Se já existe sessão ativa (ex.: Google), vincula e migra compras para esse User
-    if (session?.user?.email) {
-      user = await prisma.user.findUnique({
-        where: { email: session.user.email },
+    if (sessionEmail) {
+      user = await prisma.user.findFirst({
+        where: {
+          email: {
+            equals: sessionEmail,
+            mode: "insensitive",
+          },
+        },
       });
 
-      const walletUser = await prisma.user.findFirst({
-        where: { email: walletEmail },
+      if (user) {
+        user = await prisma.user.update({
+          where: { id: user.id },
+          data: { walletAddress: publicKey },
+        });
+      }
+
+      const legacyWalletUsers = await prisma.user.findMany({
+        where: {
+          OR: [
+            { email: { in: [walletSolanaEmail, walletLocalEmail] } },
+            { walletAddress: publicKey },
+          ],
+          ...(user ? { id: { not: user.id } } : {}),
+        },
+        select: { id: true },
       });
 
-      if (user && walletUser && walletUser.id !== user.id) {
+      if (user && legacyWalletUsers.length > 0) {
         await prisma.purchaseLog.updateMany({
-          where: { userId: walletUser.id },
+          where: { userId: { in: legacyWalletUsers.map((u) => u.id) } },
           data: { userId: user.id },
         });
       }
     }
 
-    // 3. Caso não haja sessão ativa, busca ou cria o usuário da carteira
     if (!user) {
       user = await prisma.user.findFirst({
-        where: { email: walletEmail },
+        where: {
+          OR: [{ email: walletSolanaEmail }, { email: walletLocalEmail }],
+        },
       });
 
-      if (!user) {
+      if (user) {
+        user = await prisma.user.update({
+          where: { id: user.id },
+          data: { walletAddress: publicKey },
+        });
+      } else {
         user = await prisma.user.create({
           data: {
-            email: walletEmail,
+            email: walletSolanaEmail,
+            name: publicKey,
+            walletAddress: publicKey,
             role: "USER",
           },
         });
