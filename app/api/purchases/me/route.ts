@@ -47,26 +47,27 @@ export async function GET(req: Request) {
             id: true,
           },
         },
-        predictionPool: {
-          include: voterUserId
-            ? {
+        predictionPool: voterUserId
+          ? {
+              include: {
                 bets: {
                   where: { userId: voterUserId },
                   select: { choice: true },
                   take: 1,
                 },
-              }
-            : false,
-        },
+              },
+            }
+          : true,
       },
       orderBy: { purchasedAt: "desc" },
     });
 
     const formatted = purchases.map((p: any) => {
       const pool = p.predictionPool;
-      const userVote = Array.isArray(pool?.bets) && pool.bets[0]?.choice
-        ? pool.bets[0].choice
-        : null;
+      const userVote =
+        Array.isArray(pool?.bets) && pool.bets[0]?.choice
+          ? pool.bets[0].choice
+          : null;
 
       return {
         ...p,
