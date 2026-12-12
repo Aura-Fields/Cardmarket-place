@@ -54,7 +54,7 @@ export function formatUsNotificationTime(isoDate: string) {
 
 export default function Header() {
   const { data: session, status } = useSession();
-  const { publicKey, connected, signMessage } = useWallet();
+  const { publicKey, connected, signMessage, disconnect } = useWallet();
   const [mounted, setMounted] = useState(false);
 
   const router = useRouter();
@@ -69,11 +69,16 @@ export default function Header() {
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    if (!connected || !publicKey) {
+      attemptedWalletKeyRef.current = null;
+    }
+  }, [connected, publicKey]);
+
   const sessionUser = session?.user as
     | { id?: string; email?: string | null }
     | undefined;
 
-  // Dispara a vinculação/autenticação da carteira uma vez por publicKey ao conectar
   useEffect(() => {
     if (!mounted || !connected || !publicKey || !signMessage) return;
     if (status === "loading") return;
@@ -105,7 +110,10 @@ export default function Header() {
           router.refresh();
         }
       } catch {
-        // Usuário cancelou assinatura ou carteira não suportou signMessage
+        // Se o usuário cancelar ou a carteira falhar, desconecta para não ficar preso
+        if (!cancelled && disconnect) {
+          disconnect().catch(() => {});
+        }
       }
     }
 
@@ -114,7 +122,7 @@ export default function Header() {
     return () => {
       cancelled = true;
     };
-  }, [mounted, connected, publicKey, signMessage, status, sessionUser?.email, router]);
+  }, [mounted, connected, publicKey, signMessage, disconnect, status, sessionUser?.email, router]);
 
   const currentUserId =
     sessionUser?.id ||
