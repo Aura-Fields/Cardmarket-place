@@ -59,11 +59,10 @@ export default function MyCollectionPage() {
     | { id?: string; email?: string | null }
     | undefined;
 
-  const currentWalletUser = publicKey
-    ? publicKey.toString()
-    : sessionUser?.id ||
-      sessionUser?.email ||
-      "c25cbd1e-b24f-477d-ab07-fd8103b682c9";
+  const currentWalletUser =
+    sessionUser?.id ||
+    sessionUser?.email ||
+    (publicKey ? publicKey.toString() : "");
 
   const [entries, setEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,6 +74,12 @@ export default function MyCollectionPage() {
     let active = true;
 
     async function fetchMyCollection() {
+      if (!currentWalletUser) {
+        setEntries([]);
+        setLoading(false);
+        return;
+      }
+
       try {
         setLoading(true);
         const res = await fetch(
@@ -156,6 +161,7 @@ export default function MyCollectionPage() {
   }, [normalizedItems, filterMode, sortMode]);
 
   async function handleCopyId() {
+    if (!currentWalletUser) return;
     try {
       await navigator.clipboard.writeText(currentWalletUser);
       setCopied(true);
@@ -197,7 +203,6 @@ export default function MyCollectionPage() {
           </div>
         </div>
 
-        {/* Resumo rápido */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="p-4 bg-zinc-900/40 border border-zinc-800 rounded-xl flex items-center justify-between">
             <div>
@@ -236,7 +241,6 @@ export default function MyCollectionPage() {
           </div>
         </div>
 
-        {/* Filtros e ordenação */}
         <div>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
             <h2 className="text-lg font-semibold text-zinc-300">Your Cards</h2>

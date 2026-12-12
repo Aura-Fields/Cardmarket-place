@@ -34,7 +34,7 @@ export default function CollectorsPage() {
 
   const currentWalletUser = publicKey ? publicKey.toString() : "";
   const sessionUserId = (session?.user as { id?: string } | undefined)?.id || "";
-  const currentActorId = currentWalletUser || sessionUserId;
+  const currentActorId = sessionUserId || currentWalletUser;
 
   const [collectors, setCollectors] = useState<CollectorItem[]>([]);
   const [loading, setLoading] = useState(true);
