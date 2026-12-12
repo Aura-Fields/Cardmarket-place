@@ -21,7 +21,7 @@ function isTodayOrPastResolutionDay(resolutionDate?: string | Date | null): bool
   if (Number.isNaN(target.getTime())) return false;
 
   const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Sao_Paulo",
+    timeZone: "America/New_York",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -56,14 +56,14 @@ export default function PredictionVotingBox({
 
     if (isResolutionDay) {
       setFeedbackError(
-        "Alterações bloqueadas no dia em que o pool bet da carta está previsto para se cumprir."
+        "Vote changes are locked on the scheduled resolution day of this prediction pool."
       );
       return;
     }
 
     if (hasVotedBefore && remainingChanges <= 0) {
       setFeedbackError(
-        `Limite atingido: você já usou todas as ${maxChanges} alterações permitidas para esta carta.`
+        `Limit reached: you have used all ${maxChanges} allowed vote changes for this card.`
       );
       return;
     }
@@ -112,7 +112,7 @@ export default function PredictionVotingBox({
       setYesCount(prevYes);
       setNoCount(prevNo);
       setChangesUsed(prevChanges);
-      setFeedbackError(err?.message || "Erro ao registrar voto. Tente novamente.");
+      setFeedbackError(err?.message || "Error recording vote. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -172,15 +172,15 @@ export default function PredictionVotingBox({
           <p className="text-amber-300 flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
             <span>
-              Dia de cumprimento do pool: alterações de voto estão bloqueadas hoje.
+              Resolution day: vote changes are locked on the scheduled pool date.
             </span>
           </p>
         ) : (
           <p>
-            Alterações permitidas: até <strong className="text-zinc-200">{maxChanges}</strong>{" "}
-            trocas por voto nesta carta (
+            Allowed changes: up to <strong className="text-zinc-200">{maxChanges}</strong>{" "}
+            {maxChanges === 1 ? "change" : "changes"} per vote on this card (
             <strong className="text-amber-400">{remainingChanges}</strong>{" "}
-            {remainingChanges === 1 ? "restante" : "restantes"}).
+            {remainingChanges === 1 ? "left" : "left"}).
           </p>
         )}
 

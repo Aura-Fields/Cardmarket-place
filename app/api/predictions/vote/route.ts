@@ -4,10 +4,24 @@ import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 
+const MAX_VOTE_CHANGES = 2;
+
 const schema = z.object({
   predictionPoolId: z.string().min(1, "Prediction pool ID is missing"),
   vote: z.enum(["YES", "NO"]),
 });
+
+function getDayKey(dateInput: Date | string | null | undefined): string | null {
+  if (!dateInput) return null;
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -50,6 +64,11 @@ export async function POST(req: NextRequest) {
 
     const pool = await prisma.predictionPool.findUnique({
       where: { id: predictionPoolId },
+      include: {
+        purchase: {
+          select: { targetDate: true },
+        },
+      },
     });
 
     if (!pool || pool.status !== "OPEN") {
@@ -59,6 +78,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const todayKey = getDayKey(new Date());
+    const targetDayKey = getDayKey(pool.purchase?.targetDate);
+    const isResolutionDay = Boolean(todayKey && targetDayKey && todayKey >= targetDayKey);
+
     const existingBet = await prisma.predictionBet.findFirst({
       where: {
         poolId: predictionPoolId,
@@ -67,22 +90,90 @@ export async function POST(req: NextRequest) {
     });
 
     if (existingBet) {
+      const isChangingChoice = existingBet.choice !== vote;
+      const currentChanges = Number(existingBet.changesCount ?? 0);
+
+      if (!isChangingChoice) {
+        return NextResponse.json({
+          success: true,
+          message: "Vote already set to this option",
+          userVote: existingBet.choice,
+          changesUsed: currentChanges,
+          remainingChanges: Math.max(0, MAX_VOTE_CHANGES - currentChanges),
+          maxChanges: MAX_VOTE_CHANGES,
+          isResolutionDay,
+        });
+      }
+
+      if (isResolutionDay) {
+        return NextResponse.json(
+          {
+            error:
+              "Vote changes are locked on the scheduled resolution day of this prediction pool.",
+          },
+          { status: 403 }
+        );
+      }
+
+      if (currentChanges >= MAX_VOTE_CHANGES) {
+        return NextResponse.json(
+          {
+            error: `Limit reached: you have used all ${MAX_VOTE_CHANGES} allowed vote changes for this card.`,
+          },
+          { status: 403 }
+        );
+      }
+
+      const nextChangesCount = currentChanges + 1;
+
       await prisma.predictionBet.update({
         where: { id: existingBet.id },
-        data: { choice: vote },
-      });
-    } else {
-      await prisma.predictionBet.create({
         data: {
-          poolId: predictionPoolId,
-          userId: user.id,
           choice: vote,
-          amount: 0,
+          changesCount: nextChangesCount,
         },
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: "Vote updated successfully",
+        userVote: vote,
+        changesUsed: nextChangesCount,
+        remainingChanges: Math.max(0, MAX_VOTE_CHANGES - nextChangesCount),
+        maxChanges: MAX_VOTE_CHANGES,
+        isResolutionDay,
       });
     }
 
-    return NextResponse.json({ success: true, message: "Vote registered successfully" });
+    if (isResolutionDay) {
+      return NextResponse.json(
+        {
+          error:
+            "Voting is locked on the scheduled resolution day of this prediction pool.",
+        },
+        { status: 403 }
+      );
+    }
+
+    await prisma.predictionBet.create({
+      data: {
+        poolId: predictionPoolId,
+        userId: user.id,
+        choice: vote,
+        amount: 0,
+        changesCount: 0,
+      },
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: "Vote registered successfully",
+      userVote: vote,
+      changesUsed: 0,
+      remainingChanges: MAX_VOTE_CHANGES,
+      maxChanges: MAX_VOTE_CHANGES,
+      isResolutionDay,
+    });
   } catch (error: any) {
     console.error("Error casting vote:", error);
     return NextResponse.json(
