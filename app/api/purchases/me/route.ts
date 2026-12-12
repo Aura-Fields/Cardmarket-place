@@ -57,7 +57,7 @@ export async function GET(req: Request) {
       .map((p: any) => p.predictionPool?.id)
       .filter((id: string | undefined): id is string => Boolean(id));
 
-    let userBetsByPoolId = new Map<string, { choice: string; changesCount: number }>();
+    const userBetsByPoolId = new Map<string, { choice: string; changesCount: number }>();
 
     if (voterUserId && poolIds.length > 0) {
       try {
@@ -66,6 +66,11 @@ export async function GET(req: Request) {
             userId: voterUserId,
             poolId: { in: poolIds },
           },
+          select: {
+            poolId: true,
+            choice: true,
+            changesCount: true,
+          } as any,
         });
 
         for (const b of bets as any[]) {
@@ -75,7 +80,23 @@ export async function GET(req: Request) {
           });
         }
       } catch {
-        // Ignora caso a coluna changesCount ainda não exista no banco
+        const bets = await prisma.predictionBet.findMany({
+          where: {
+            userId: voterUserId,
+            poolId: { in: poolIds },
+          },
+          select: {
+            poolId: true,
+            choice: true,
+          },
+        });
+
+        for (const b of bets) {
+          userBetsByPoolId.set(b.poolId, {
+            choice: b.choice,
+            changesCount: 0,
+          });
+        }
       }
     }
 

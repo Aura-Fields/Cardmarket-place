@@ -121,12 +121,13 @@ model PredictionPool {
 }
 
 model PredictionBet {
-  id        String         @id @default(cuid())
-  poolId    String
-  userId    String
-  choice    String
-  amount    Float          @default(0)
-  createdAt DateTime       @default(now())
+  id           String   @id @default(cuid())
+  poolId       String
+  userId       String
+  choice       String
+  amount       Float    @default(0)
+  changesCount Int      @default(0)
+  createdAt    DateTime @default(now())
 
   pool PredictionPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
   user User           @relation(fields: [userId], references: [id], onDelete: Cascade)
