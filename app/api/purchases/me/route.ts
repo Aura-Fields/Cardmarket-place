@@ -37,6 +37,7 @@ export async function GET(req: Request) {
           { userId: userIdParam },
           { user: { id: userIdParam } },
           { user: { email: { equals: userIdParam, mode: "insensitive" } } },
+          { user: { walletAddress: userIdParam } },
           { card: { ownerAddress: userIdParam } },
         ],
       },
