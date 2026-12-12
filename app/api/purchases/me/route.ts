@@ -48,35 +48,48 @@ export async function GET(req: Request) {
             id: true,
           },
         },
-        predictionPool: voterUserId
-          ? {
-              include: {
-                bets: {
-                  where: { userId: voterUserId },
-                  select: { choice: true, changesCount: true } as any,
-                  take: 1,
-                },
-              },
-            }
-          : true,
+        predictionPool: true,
       },
       orderBy: { purchasedAt: "desc" },
     });
 
+    const poolIds = purchases
+      .map((p: any) => p.predictionPool?.id)
+      .filter((id: string | undefined): id is string => Boolean(id));
+
+    let userBetsByPoolId = new Map<string, { choice: string; changesCount: number }>();
+
+    if (voterUserId && poolIds.length > 0) {
+      try {
+        const bets = await prisma.predictionBet.findMany({
+          where: {
+            userId: voterUserId,
+            poolId: { in: poolIds },
+          },
+        });
+
+        for (const b of bets as any[]) {
+          userBetsByPoolId.set(b.poolId, {
+            choice: b.choice,
+            changesCount: Number(b.changesCount ?? 0),
+          });
+        }
+      } catch {
+        // Ignora caso a coluna changesCount ainda não exista no banco
+      }
+    }
+
     const formatted = purchases.map((p: any) => {
       const pool = p.predictionPool;
-      const bet = Array.isArray(pool?.bets) ? pool.bets[0] : null;
-      const userVote = bet?.choice || null;
-      const userVoteChanges = Number(bet?.changesCount ?? 0);
+      const bet = pool ? userBetsByPoolId.get(pool.id) : null;
 
       return {
         ...p,
         predictionPool: pool
           ? {
               ...pool,
-              userVote,
-              userVoteChanges,
-              bets: undefined,
+              userVote: bet?.choice || null,
+              userVoteChanges: bet ? bet.changesCount : 0,
             }
           : null,
       };
