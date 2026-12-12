@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useSession, signIn, signOut } from "next-auth/react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
-import { WalletLoginButton } from "@/components/WalletLoginButton";
+import bs58 from "bs58";
 import {
   Search,
   List,
@@ -54,11 +54,12 @@ export function formatUsNotificationTime(isoDate: string) {
 
 export default function Header() {
   const { data: session, status } = useSession();
-  const { publicKey, connected } = useWallet();
+  const { publicKey, connected, signMessage } = useWallet();
   const [mounted, setMounted] = useState(false);
 
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
+  const attemptedWalletKeyRef = useRef<string | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -71,6 +72,49 @@ export default function Header() {
   const sessionUser = session?.user as
     | { id?: string; email?: string | null }
     | undefined;
+
+  // Dispara a vinculação/autenticação da carteira uma vez por publicKey ao conectar
+  useEffect(() => {
+    if (!mounted || !connected || !publicKey || !signMessage) return;
+    if (status === "loading") return;
+
+    const walletAddress = publicKey.toBase58();
+    if (attemptedWalletKeyRef.current === walletAddress) return;
+    attemptedWalletKeyRef.current = walletAddress;
+
+    let cancelled = false;
+
+    async function linkWalletOnConnect() {
+      try {
+        const messageText = `Sign in to Card Marketplace with wallet: ${walletAddress}`;
+        const encodedMessage = new TextEncoder().encode(messageText);
+        const signature = await signMessage!(encodedMessage);
+        const signatureBase58 = bs58.encode(signature);
+
+        if (cancelled) return;
+
+        const res = await signIn("solana", {
+          publicKey: walletAddress,
+          signature: signatureBase58,
+          message: messageText,
+          currentEmail: sessionUser?.email || "",
+          redirect: false,
+        });
+
+        if (res?.ok && !cancelled) {
+          router.refresh();
+        }
+      } catch {
+        // Usuário cancelou assinatura ou carteira não suportou signMessage
+      }
+    }
+
+    linkWalletOnConnect();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mounted, connected, publicKey, signMessage, status, sessionUser?.email, router]);
 
   const currentUserId =
     sessionUser?.id ||
@@ -329,9 +373,8 @@ export default function Header() {
           {!mounted ? (
             <div className="h-10 w-36 bg-zinc-800 animate-pulse rounded-md" />
           ) : (
-            <div className="flex items-center gap-2 solana-button-wrapper">
+            <div className="solana-button-wrapper">
               <WalletMultiButton />
-              {connected && <WalletLoginButton />}
             </div>
           )}
         </div>
