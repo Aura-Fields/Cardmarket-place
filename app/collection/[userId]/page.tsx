@@ -391,6 +391,8 @@ export default function CollectionPage() {
                       initialYesVotes={card.predictionPool.totalYes || 0}
                       initialNoVotes={card.predictionPool.totalNo || 0}
                       userExistingVote={card.predictionPool.userVote || null}
+                      initialChangesUsed={card.predictionPool.userVoteChanges || 0}
+                      resolutionDate={card.targetDate || null}
                     />
                   )}
                 </div>
