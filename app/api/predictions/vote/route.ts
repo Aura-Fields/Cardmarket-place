@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
 
     if (existingBet) {
       const isChangingChoice = existingBet.choice !== vote;
-      const currentChanges = Number(existingBet.changesCount ?? 0);
+      const currentChanges = Number((existingBet as any).changesCount ?? 0);
 
       if (!isChangingChoice) {
         return NextResponse.json({
@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
         data: {
           choice: vote,
           changesCount: nextChangesCount,
-        },
+        } as any,
       });
 
       return NextResponse.json({
@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
         choice: vote,
         amount: 0,
         changesCount: 0,
-      },
+      } as any,
     });
 
     return NextResponse.json({

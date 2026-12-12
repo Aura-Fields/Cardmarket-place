@@ -52,7 +52,7 @@ export async function GET(req: Request) {
               include: {
                 bets: {
                   where: { userId: voterUserId },
-                  select: { choice: true },
+                  select: { choice: true, changesCount: true } as any,
                   take: 1,
                 },
               },
@@ -64,10 +64,9 @@ export async function GET(req: Request) {
 
     const formatted = purchases.map((p: any) => {
       const pool = p.predictionPool;
-      const userVote =
-        Array.isArray(pool?.bets) && pool.bets[0]?.choice
-          ? pool.bets[0].choice
-          : null;
+      const bet = Array.isArray(pool?.bets) ? pool.bets[0] : null;
+      const userVote = bet?.choice || null;
+      const userVoteChanges = Number(bet?.changesCount ?? 0);
 
       return {
         ...p,
@@ -75,6 +74,7 @@ export async function GET(req: Request) {
           ? {
               ...pool,
               userVote,
+              userVoteChanges,
               bets: undefined,
             }
           : null,
