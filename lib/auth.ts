@@ -81,6 +81,19 @@ export const authOptions: NextAuthOptions = {
           };
         }
 
+        // Se a carteira já estiver vinculada a algum usuário (ex.: conta Google anterior), reutiliza ele
+        const linkedUser = await prisma.user.findFirst({
+          where: { walletAddress: credentials.publicKey },
+        });
+
+        if (linkedUser) {
+          return {
+            id: linkedUser.id,
+            email: linkedUser.email,
+            name: linkedUser.name || credentials.publicKey,
+          };
+        }
+
         const walletUser = await prisma.user.upsert({
           where: { email: walletLocalEmail },
           update: { walletAddress: credentials.publicKey },
