@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useSession, signIn, signOut } from "next-auth/react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { WalletLoginButton } from "@/components/WalletLoginButton";
 import {
   Search,
   List,
@@ -59,7 +60,6 @@ export default function Header() {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Estado das notificações
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
@@ -176,7 +176,6 @@ export default function Header() {
   return (
     <header className="border-b border-zinc-800 bg-zinc-950/50 backdrop-blur-md py-4 px-6 sticky top-0 z-50">
       <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
-        {/* Lado Esquerdo: Logo */}
         <Link
           href="/"
           className="font-bold text-lg hover:text-zinc-300 transition shrink-0"
@@ -184,7 +183,6 @@ export default function Header() {
           Card Marketplace
         </Link>
 
-        {/* Centro: Form de Busca Dinâmico + Links de Navegação rápida */}
         <div className="flex items-center gap-2 flex-1 max-w-lg mx-4">
           <form onSubmit={handleSearch} className="relative w-full">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
@@ -214,9 +212,7 @@ export default function Header() {
           </Link>
         </div>
 
-        {/* Lado Direito: Ações */}
         <div className="flex items-center gap-3 shrink-0">
-          {/* Sino de Notificações */}
           <div className="relative" ref={notifContainerRef}>
             <button
               type="button"
@@ -333,8 +329,9 @@ export default function Header() {
           {!mounted ? (
             <div className="h-10 w-36 bg-zinc-800 animate-pulse rounded-md" />
           ) : (
-            <div className="solana-button-wrapper">
+            <div className="flex items-center gap-2 solana-button-wrapper">
               <WalletMultiButton />
+              {connected && <WalletLoginButton />}
             </div>
           )}
         </div>
