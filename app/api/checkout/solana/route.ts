@@ -19,10 +19,18 @@ const rpcUrl =
   process.env.NEXT_PUBLIC_SOLANA_RPC_URL ||
   clusterApiUrl("mainnet-beta");
 
-// Carteira oficial do Admin/Marketplace que deve receber o pagamento
 const TREASURY_WALLET = process.env.NEXT_PUBLIC_ADMIN_WALLET_ADDRESS;
 
 const connection = new Connection(rpcUrl, "confirmed");
+
+function parseValidSolanaAddress(value?: string | null): string | null {
+  if (!value) return null;
+  try {
+    return new PublicKey(value.trim()).toBase58();
+  } catch {
+    return null;
+  }
+}
 
 function formatPublicAlias(id?: string): string {
   if (!id) return "Collector #0000";
@@ -91,7 +99,8 @@ async function notifyFollowersOnPurchase(params: {
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session?.user?.email) {
+    const rawEmail = session?.user?.email?.trim().toLowerCase();
+    if (!rawEmail) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
@@ -111,7 +120,6 @@ export async function POST(req: NextRequest) {
     const { cardId, usdAmount, solAmount, txSignature, buyerWalletAddress, predictionText } =
       parsed.data;
 
-    // 1. Evita replay attack (mesma assinatura usada duas vezes) e verifica se a carta já foi vendida
     const existingTx = await prisma.purchaseLog.findFirst({
       where: { txSignature },
     });
@@ -124,7 +132,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Card unavailable or already sold" }, { status: 409 });
     }
 
-    // 2. Polling de até 60 segundos (acompanha a validade real de ~150 blocos do blockhash)
     let confirmed = false;
     for (let i = 0; i < 30; i++) {
       const status = await connection.getSignatureStatus(txSignature, {
@@ -156,7 +163,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Leitura completa da transação (suporta transações versionadas v0 das carteiras modernas)
     const txDetails = await connection.getParsedTransaction(txSignature, {
       commitment: "confirmed",
       maxSupportedTransactionVersion: 0,
@@ -169,7 +175,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Verifica se a carteira do marketplace realmente recebeu o saldo esperado
     const treasuryPubkey = new PublicKey(TREASURY_WALLET).toBase58();
     const accountKeys = txDetails.transaction.message.accountKeys.map((k) =>
       k.pubkey.toBase58()
@@ -188,7 +193,6 @@ export async function POST(req: NextRequest) {
     const receivedLamports = postBalance - preBalance;
     const expectedLamports = Math.round(solAmount * LAMPORTS_PER_SOL);
 
-    // Tolerância de 1% para variações mínimas de arredondamento/cotação
     if (receivedLamports < expectedLamports * 0.99) {
       return NextResponse.json(
         { error: "Insufficient SOL amount received on-chain" },
@@ -196,13 +200,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 5. Grava tudo de forma atômica no Prisma
+    const onChainPayer = parseValidSolanaAddress(accountKeys[0]);
+    const candidateOwner = parseValidSolanaAddress(buyerWalletAddress) || onChainPayer;
+
     const result = await prisma.$transaction(async (tx) => {
       const user = await tx.user.upsert({
-        where: { email: session.user!.email! },
+        where: { email: rawEmail },
         update: {},
-        create: { email: session.user!.email! },
+        create: {
+          email: rawEmail,
+          name: session.user?.name || rawEmail.split("@")[0],
+        },
       });
+
+      let safeOwnerAddress: string | null = null;
+      if (candidateOwner) {
+        const walletOwnerUser = await tx.user.findFirst({
+          where: { walletAddress: candidateOwner },
+          select: { id: true },
+        });
+        if (!walletOwnerUser || walletOwnerUser.id === user.id) {
+          safeOwnerAddress = candidateOwner;
+        }
+      }
 
       const purchaseLog = await tx.purchaseLog.create({
         data: {
@@ -221,7 +241,7 @@ export async function POST(req: NextRequest) {
         data: {
           isSold: true,
           soldPriceUsd: usdAmount,
-          ...(buyerWalletAddress && { ownerAddress: buyerWalletAddress }),
+          ...(safeOwnerAddress ? { ownerAddress: safeOwnerAddress } : {}),
         },
       });
 
