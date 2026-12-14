@@ -59,7 +59,7 @@ export default function Header() {
 
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
-  const attemptedWalletKeyRef = useRef<string | null>(null);
+  const attemptedSessionWalletRef = useRef<string | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -71,7 +71,7 @@ export default function Header() {
 
   useEffect(() => {
     if (!connected || !publicKey) {
-      attemptedWalletKeyRef.current = null;
+      attemptedSessionWalletRef.current = null;
     }
   }, [connected, publicKey]);
 
@@ -84,8 +84,11 @@ export default function Header() {
     if (status === "loading") return;
 
     const walletAddress = publicKey.toBase58();
-    if (attemptedWalletKeyRef.current === walletAddress) return;
-    attemptedWalletKeyRef.current = walletAddress;
+    const sessionKey = sessionUser?.email?.trim().toLowerCase() || "guest";
+    const attemptKey = `${sessionKey}:${walletAddress}`;
+
+    if (attemptedSessionWalletRef.current === attemptKey) return;
+    attemptedSessionWalletRef.current = attemptKey;
 
     let cancelled = false;
 
@@ -110,7 +113,6 @@ export default function Header() {
           router.refresh();
         }
       } catch {
-        // Se o usuário cancelar ou a carteira falhar, desconecta para não ficar preso
         if (!cancelled && disconnect) {
           disconnect().catch(() => {});
         }
@@ -122,7 +124,8 @@ export default function Header() {
     return () => {
       cancelled = true;
     };
-  }, [mounted, connected, publicKey, signMessage, disconnect, status, sessionUser?.email, router]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mounted, connected, publicKey, signMessage, disconnect, status]);
 
   const currentUserId =
     sessionUser?.id ||
@@ -214,15 +217,17 @@ export default function Header() {
   const adminWallet = process.env.NEXT_PUBLIC_ADMIN_WALLET_ADDRESS;
   const adminEmail = process.env.NEXT_PUBLIC_ADMIN_EMAIL_ADDRESS;
 
-  const isWalletAdmin =
+  const isWalletAdmin = Boolean(
     connected &&
-    publicKey &&
-    adminWallet &&
-    publicKey.toBase58() === adminWallet;
-  const isEmailAdmin =
+      publicKey &&
+      adminWallet &&
+      publicKey.toBase58() === adminWallet
+  );
+  const isEmailAdmin = Boolean(
     session?.user?.email &&
-    adminEmail &&
-    session.user.email === adminEmail;
+      adminEmail &&
+      session.user.email.trim().toLowerCase() === adminEmail.trim().toLowerCase()
+  );
   const isAdmin = isWalletAdmin || isEmailAdmin;
 
   return (

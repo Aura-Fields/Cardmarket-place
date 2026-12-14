@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   ImageOff,
   RotateCw,
@@ -63,11 +64,11 @@ function usDateToIso(usDate: string): string | null {
 
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
 
-  const check = new Date(year, month - 1, day);
+  const check = new Date(Date.UTC(year, month - 1, day));
   if (
-    check.getFullYear() !== year ||
-    check.getMonth() !== month - 1 ||
-    check.getDate() !== day
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
   ) {
     return null;
   }
@@ -83,36 +84,43 @@ function applyUsDateMask(raw: string): string {
 }
 
 export default function InteractiveCardItem({ card, isOwner }: InteractiveCardItemProps) {
+  const router = useRouter();
   const initialIsoDate = toIsoDateOnly(card.targetDate);
 
   const [isFlipped, setIsFlipped] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const [imgError, setImgError] = useState(false);
 
-  // Form states
   const [buyReason, setBuyReason] = useState(card.buyReason || "");
   const [targetDateInput, setTargetDateInput] = useState(isoToUsDate(initialIsoDate));
-  const [isDateLocked, setIsDateLocked] = useState(!!initialIsoDate);
+  const [isDateLocked, setIsDateLocked] = useState(Boolean(initialIsoDate));
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [isSelling, setIsSelling] = useState(false);
+  const [confirmSell, setConfirmSell] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const hasValidUrl = card.imageUrl && card.imageUrl.trim() !== "" && !imgError;
+  useEffect(() => {
+    const nextIso = toIsoDateOnly(card.targetDate);
+    setBuyReason(card.buyReason || "");
+    setTargetDateInput(isoToUsDate(nextIso));
+    setIsDateLocked(Boolean(nextIso));
+    setImgError(false);
+    setConfirmSell(false);
+    setErrorMessage("");
+  }, [card.id, card.buyReason, card.targetDate, card.imageUrl]);
+
+  const hasValidUrl = Boolean(card.imageUrl && card.imageUrl.trim() !== "" && !imgError);
   const REASON_MAX_LENGTH = 500;
 
   const parsedIsoTargetDate = usDateToIso(targetDateInput);
   const isFormValid = buyReason.trim() !== "" && parsedIsoTargetDate !== null;
 
-  // Datas de referência
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const tomorrow = new Date(today);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-
-  const maxDate = new Date(today);
-  maxDate.setFullYear(maxDate.getFullYear() + 20);
+  const now = new Date();
+  const utcTodayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const utcTomorrowStart = utcTodayStart + 24 * 60 * 60 * 1000;
+  const utcMaxDate = Date.UTC(now.getUTCFullYear() + 20, now.getUTCMonth(), now.getUTCDate());
 
   const formattedPurchasedDate = card.purchasedAt
     ? new Date(card.purchasedAt).toLocaleDateString("en-US", {
@@ -136,19 +144,20 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
     setErrorMessage("");
 
     if (!isDateLocked) {
-      const selectedDate = new Date(`${parsedIsoTargetDate}T00:00:00`);
+      const [yStr, mStr, dStr] = parsedIsoTargetDate.split("-");
+      const selectedUtc = Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr));
 
-      if (Number.isNaN(selectedDate.getTime())) {
+      if (Number.isNaN(selectedUtc)) {
         setErrorMessage("Please enter a valid date (MM/DD/YYYY).");
         return;
       }
 
-      if (selectedDate < tomorrow) {
+      if (selectedUtc < utcTomorrowStart) {
         setErrorMessage("Prediction date must be starting from tomorrow.");
         return;
       }
 
-      if (selectedDate > maxDate) {
+      if (selectedUtc > utcMaxDate) {
         setErrorMessage("Prediction date cannot exceed 20 years from today.");
         return;
       }
@@ -183,11 +192,17 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
   };
 
   const handleSellCard = async () => {
-    if (!isOwner) return;
-    if (!confirm("Are you sure you want to sell this card at current market value?")) return;
+    if (!isOwner || isSelling) return;
+
+    if (!confirmSell) {
+      setConfirmSell(true);
+      setErrorMessage("Click Sell again to confirm sale at market value.");
+      return;
+    }
 
     try {
       setIsSelling(true);
+      setErrorMessage("");
       const res = await fetch("/api/purchases/sell", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -195,30 +210,40 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
       });
 
       if (res.ok) {
-        alert("Card sold successfully!");
-        window.location.reload();
+        setConfirmSell(false);
+        router.refresh();
       } else {
-        alert("Failed to sell card.");
+        const errorData = await res.json().catch(() => ({}));
+        setErrorMessage(errorData.error || "Failed to sell card.");
       }
     } catch (err) {
       console.error("Error selling card:", err);
+      setErrorMessage("Error connecting to server.");
     } finally {
       setIsSelling(false);
     }
   };
 
-  const handleShare = () => {
+  const handleShare = async () => {
     if (navigator.share) {
-      navigator
-        .share({
+      try {
+        await navigator.share({
           title: card.title,
           text: `Check out this card: ${card.title}`,
           url: window.location.href,
-        })
-        .catch(() => {});
-    } else {
-      navigator.clipboard.writeText(window.location.href);
-      alert("Collection link copied to clipboard!");
+        });
+        return;
+      } catch {
+        // Fallback para clipboard caso o compartilhamento nativo seja cancelado
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2000);
+    } catch {
+      setErrorMessage("Could not copy collection link.");
     }
   };
 
@@ -252,6 +277,7 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
             )}
 
             <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 setIsFlipped(true);
@@ -287,12 +313,22 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
                 onClick={(e) => e.stopPropagation()}
               >
                 <button
+                  type="button"
                   onClick={handleShare}
                   className="flex items-center justify-center gap-1.5 py-2 px-3 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg text-xs font-medium transition"
                 >
-                  <Share2 className="w-3.5 h-3.5" /> Share
+                  {copiedShare ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-3.5 h-3.5" /> Share
+                    </>
+                  )}
                 </button>
                 <button
+                  type="button"
                   onClick={() => setIsFlipped(true)}
                   className="flex items-center justify-center gap-1.5 py-2 px-3 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-lg text-xs font-medium transition"
                 >
@@ -312,6 +348,7 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
                 Card Details & Prediction
               </span>
               <button
+                type="button"
                 onClick={() => setIsFlipped(false)}
                 className="p-1 text-zinc-400 hover:text-white transition rounded-md hover:bg-zinc-800"
                 title="Flip back to front"
@@ -335,7 +372,6 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
               </div>
             </div>
 
-            {/* Why did I buy this card? */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] font-medium text-zinc-300">
@@ -362,7 +398,6 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
               )}
             </div>
 
-            {/* Target Date */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] font-medium text-zinc-300 flex items-center gap-1">
@@ -416,16 +451,22 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
             <div className="space-y-1.5">
               {poolStatus && poolStatus !== "OPEN" && (
                 <button
+                  type="button"
                   onClick={handleSellCard}
                   disabled={isSelling}
                   className="w-full py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer"
                 >
                   <DollarSign className="w-4 h-4" />{" "}
-                  {isSelling ? "Selling..." : `Sell Card ($${card.priceUsd ?? 0})`}
+                  {isSelling
+                    ? "Selling..."
+                    : confirmSell
+                    ? `Confirm Sale ($${card.priceUsd ?? 0})`
+                    : `Sell Card ($${card.priceUsd ?? 0})`}
                 </button>
               )}
 
               <button
+                type="button"
                 onClick={handleSavePrediction}
                 disabled={isSaving || !isFormValid}
                 className={`w-full py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition ${
