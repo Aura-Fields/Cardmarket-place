@@ -100,9 +100,11 @@ export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
     const rawEmail = session?.user?.email?.trim().toLowerCase();
-    if (!rawEmail) {
+    if (!session || !rawEmail) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+
+    const sessionName = session.user?.name || rawEmail.split("@")[0];
 
     if (!TREASURY_WALLET) {
       console.error("NEXT_PUBLIC_ADMIN_WALLET_ADDRESS is not configured");
@@ -209,7 +211,7 @@ export async function POST(req: NextRequest) {
         update: {},
         create: {
           email: rawEmail,
-          name: session.user?.name || rawEmail.split("@")[0],
+          name: sessionName,
         },
       });
 
