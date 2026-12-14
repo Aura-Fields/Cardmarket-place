@@ -52,14 +52,17 @@ export function formatUsNotificationTime(isoDate: string) {
     : `${etTime} (${localTime} your time)`;
 }
 
+const VERIFIED_WALLET_STORAGE_KEY = "oracle_verified_wallet";
+
 export default function Header() {
   const { data: session, status } = useSession();
   const { publicKey, connected, signMessage, disconnect } = useWallet();
   const [mounted, setMounted] = useState(false);
+  const [isLinkingWallet, setIsLinkingWallet] = useState(false);
 
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
-  const attemptedSessionWalletRef = useRef<string | null>(null);
+  const signingInFlightRef = useRef<string | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -71,12 +74,15 @@ export default function Header() {
 
   useEffect(() => {
     if (!connected || !publicKey) {
-      attemptedSessionWalletRef.current = null;
+      signingInFlightRef.current = null;
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(VERIFIED_WALLET_STORAGE_KEY);
+      }
     }
   }, [connected, publicKey]);
 
   const sessionUser = session?.user as
-    | { id?: string; email?: string | null }
+    | { id?: string; email?: string | null; walletAddress?: string | null }
     | undefined;
 
   useEffect(() => {
@@ -84,15 +90,31 @@ export default function Header() {
     if (status === "loading") return;
 
     const walletAddress = publicKey.toBase58();
-    const sessionKey = sessionUser?.email?.trim().toLowerCase() || "guest";
-    const attemptKey = `${sessionKey}:${walletAddress}`;
 
-    if (attemptedSessionWalletRef.current === attemptKey) return;
-    attemptedSessionWalletRef.current = attemptKey;
+    // 1. Se a sessão já possui exatamente essa carteira vinculada, não pede assinatura novamente
+    if (sessionUser?.walletAddress === walletAddress) {
+      if (typeof window !== "undefined") {
+        window.sessionStorage.setItem(VERIFIED_WALLET_STORAGE_KEY, walletAddress);
+      }
+      return;
+    }
+
+    // 2. Se esta carteira já foi verificada nesta aba, evita re-disparar após router.refresh()
+    if (typeof window !== "undefined") {
+      const alreadyVerified = window.sessionStorage.getItem(VERIFIED_WALLET_STORAGE_KEY);
+      if (alreadyVerified === walletAddress) {
+        return;
+      }
+    }
+
+    // 3. Impede duas solicitações simultâneas enquanto o popup da extensão está aberto
+    if (signingInFlightRef.current === walletAddress) return;
+    signingInFlightRef.current = walletAddress;
 
     let cancelled = false;
 
     async function linkWalletOnConnect() {
+      setIsLinkingWallet(true);
       try {
         const messageText = `Sign in to Card Marketplace with wallet: ${walletAddress}`;
         const encodedMessage = new TextEncoder().encode(messageText);
@@ -109,12 +131,27 @@ export default function Header() {
           redirect: false,
         });
 
-        if (res?.ok && !cancelled) {
-          router.refresh();
+        if (res?.ok) {
+          if (typeof window !== "undefined") {
+            window.sessionStorage.setItem(VERIFIED_WALLET_STORAGE_KEY, walletAddress);
+          }
+          if (!cancelled) {
+            router.refresh();
+          }
+        } else {
+          signingInFlightRef.current = null;
         }
       } catch {
+        signingInFlightRef.current = null;
+        if (typeof window !== "undefined") {
+          window.sessionStorage.removeItem(VERIFIED_WALLET_STORAGE_KEY);
+        }
         if (!cancelled && disconnect) {
           disconnect().catch(() => {});
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLinkingWallet(false);
         }
       }
     }
@@ -124,8 +161,17 @@ export default function Header() {
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mounted, connected, publicKey, signMessage, disconnect, status]);
+  }, [
+    mounted,
+    connected,
+    publicKey,
+    signMessage,
+    disconnect,
+    status,
+    sessionUser?.email,
+    sessionUser?.walletAddress,
+    router,
+  ]);
 
   const currentUserId =
     sessionUser?.id ||
@@ -147,7 +193,7 @@ export default function Header() {
         );
       }
     } catch {
-      // Silencioso em caso de oscilação de rede
+      // Silent on transient network fluctuation
     }
   }, [currentUserId]);
 
@@ -214,6 +260,14 @@ export default function Header() {
     }
   }
 
+  async function handleSignOut() {
+    signingInFlightRef.current = null;
+    if (typeof window !== "undefined") {
+      window.sessionStorage.removeItem(VERIFIED_WALLET_STORAGE_KEY);
+    }
+    await signOut();
+  }
+
   const adminWallet = process.env.NEXT_PUBLIC_ADMIN_WALLET_ADDRESS;
   const adminEmail = process.env.NEXT_PUBLIC_ADMIN_EMAIL_ADDRESS;
 
@@ -245,7 +299,7 @@ export default function Header() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
             <input
               type="text"
-              placeholder="Buscar carteira ou ID..."
+              placeholder="Search wallet or ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-zinc-900/80 border border-zinc-800 rounded-lg pl-9 pr-4 py-1.5 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-700 transition"
@@ -262,7 +316,7 @@ export default function Header() {
 
           <Link
             href="/collectors"
-            title="Diretório de Colecionadores"
+            title="Collector Directory"
             className="p-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 border border-zinc-800/80 rounded-lg transition shrink-0"
           >
             <List className="w-5 h-5" />
@@ -368,10 +422,10 @@ export default function Header() {
                 {session.user?.email}
               </span>
               <button
-                onClick={() => signOut()}
+                onClick={handleSignOut}
                 className="text-xs font-semibold bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 py-2 px-3 rounded transition"
               >
-                Sair
+                Sign Out
               </button>
             </div>
           ) : (
@@ -379,14 +433,19 @@ export default function Header() {
               onClick={() => signIn("google")}
               className="text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 text-zinc-950 py-2 px-3 rounded transition"
             >
-              Logar com Google
+              Sign in with Google
             </button>
           )}
 
           {!mounted ? (
             <div className="h-10 w-36 bg-zinc-800 animate-pulse rounded-md" />
           ) : (
-            <div className="solana-button-wrapper">
+            <div className="solana-button-wrapper flex items-center gap-2">
+              {isLinkingWallet && (
+                <span className="text-[11px] font-mono text-amber-400 hidden md:inline">
+                  Confirming...
+                </span>
+              )}
               <WalletMultiButton />
             </div>
           )}
