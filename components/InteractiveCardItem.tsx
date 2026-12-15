@@ -14,7 +14,10 @@ import {
   AlertCircle,
   AlertTriangle,
   DollarSign,
+  XCircle,
 } from "lucide-react";
+
+const MAX_PREDICTION_CANCELS = 1;
 
 export interface CardItem {
   id: string;
@@ -25,6 +28,7 @@ export interface CardItem {
   purchasedAt?: string;
   buyReason?: string;
   targetDate?: string;
+  predictionCancelCount?: number;
   predictionPool?: {
     id: string;
     status: string;
@@ -85,7 +89,8 @@ function applyUsDateMask(raw: string): string {
 
 export default function InteractiveCardItem({ card, isOwner }: InteractiveCardItemProps) {
   const router = useRouter();
-  const initialIsoDate = toIsoDateOnly(card.targetDate);
+  const initialIsoDate =
+    card.predictionPool?.status === "CANCELLED" ? "" : toIsoDateOnly(card.targetDate);
 
   const [isFlipped, setIsFlipped] = useState(false);
   const [showActions, setShowActions] = useState(false);
@@ -94,22 +99,40 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
   const [buyReason, setBuyReason] = useState(card.buyReason || "");
   const [targetDateInput, setTargetDateInput] = useState(isoToUsDate(initialIsoDate));
   const [isDateLocked, setIsDateLocked] = useState(Boolean(initialIsoDate));
+  const [poolStatus, setPoolStatus] = useState<string | undefined>(card.predictionPool?.status);
+  const [cancelCount, setCancelCount] = useState<number>(
+    Number(card.predictionCancelCount ?? 0)
+  );
+
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [isSelling, setIsSelling] = useState(false);
   const [confirmSell, setConfirmSell] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
-    const nextIso = toIsoDateOnly(card.targetDate);
+    const nextIso =
+      card.predictionPool?.status === "CANCELLED" ? "" : toIsoDateOnly(card.targetDate);
     setBuyReason(card.buyReason || "");
     setTargetDateInput(isoToUsDate(nextIso));
     setIsDateLocked(Boolean(nextIso));
+    setPoolStatus(card.predictionPool?.status);
+    setCancelCount(Number(card.predictionCancelCount ?? 0));
     setImgError(false);
     setConfirmSell(false);
+    setConfirmCancel(false);
     setErrorMessage("");
-  }, [card.id, card.buyReason, card.targetDate, card.imageUrl]);
+  }, [
+    card.id,
+    card.buyReason,
+    card.targetDate,
+    card.imageUrl,
+    card.predictionPool?.status,
+    card.predictionCancelCount,
+  ]);
 
   const hasValidUrl = Boolean(card.imageUrl && card.imageUrl.trim() !== "" && !imgError);
   const REASON_MAX_LENGTH = 500;
@@ -121,6 +144,23 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
   const utcTodayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const utcTomorrowStart = utcTodayStart + 24 * 60 * 60 * 1000;
   const utcMaxDate = Date.UTC(now.getUTCFullYear() + 20, now.getUTCMonth(), now.getUTCDate());
+
+  const targetUtc = parsedIsoTargetDate
+    ? (() => {
+        const [y, m, d] = parsedIsoTargetDate.split("-").map(Number);
+        return Date.UTC(y, m - 1, d);
+      })()
+    : null;
+
+  const isBeforeFinalDay = targetUtc !== null && utcTodayStart < targetUtc;
+  const remainingCancels = Math.max(0, MAX_PREDICTION_CANCELS - cancelCount);
+  const canCancelPrediction = Boolean(
+    isOwner &&
+      isDateLocked &&
+      poolStatus === "OPEN" &&
+      isBeforeFinalDay &&
+      remainingCancels > 0
+  );
 
   const formattedPurchasedDate = card.purchasedAt
     ? new Date(card.purchasedAt).toLocaleDateString("en-US", {
@@ -142,22 +182,15 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
   const handleSavePrediction = async () => {
     if (!isOwner || !isFormValid || !parsedIsoTargetDate) return;
     setErrorMessage("");
+    setConfirmCancel(false);
 
-    if (!isDateLocked) {
-      const [yStr, mStr, dStr] = parsedIsoTargetDate.split("-");
-      const selectedUtc = Date.UTC(Number(yStr), Number(mStr) - 1, Number(dStr));
-
-      if (Number.isNaN(selectedUtc)) {
-        setErrorMessage("Please enter a valid date (MM/DD/YYYY).");
-        return;
-      }
-
-      if (selectedUtc < utcTomorrowStart) {
+    if (!isDateLocked && targetUtc !== null) {
+      if (targetUtc < utcTomorrowStart) {
         setErrorMessage("Prediction date must be starting from tomorrow.");
         return;
       }
 
-      if (selectedUtc > utcMaxDate) {
+      if (targetUtc > utcMaxDate) {
         setErrorMessage("Prediction date cannot exceed 20 years from today.");
         return;
       }
@@ -178,7 +211,9 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
       if (res.ok) {
         setSavedSuccess(true);
         setIsDateLocked(true);
+        setPoolStatus("OPEN");
         setTimeout(() => setSavedSuccess(false), 2500);
+        router.refresh();
       } else {
         const errorData = await res.json().catch(() => ({}));
         setErrorMessage(errorData.error || "Failed to save prediction.");
@@ -188,6 +223,46 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
       setErrorMessage("Error connecting to server.");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleCancelPrediction = async () => {
+    if (!canCancelPrediction || isCancelling) return;
+
+    if (!confirmCancel) {
+      setConfirmCancel(true);
+      setErrorMessage(
+        `Click again to cancel prediction (${remainingCancels}/${MAX_PREDICTION_CANCELS} cancel left).`
+      );
+      return;
+    }
+
+    try {
+      setIsCancelling(true);
+      setErrorMessage("");
+      const res = await fetch("/api/purchases/prediction", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ purchaseId: card.id }),
+      });
+
+      if (res.ok) {
+        setConfirmCancel(false);
+        setIsDateLocked(false);
+        setPoolStatus("CANCELLED");
+        setBuyReason("");
+        setTargetDateInput("");
+        setCancelCount((prev) => prev + 1);
+        router.refresh();
+      } else {
+        const errorData = await res.json().catch(() => ({}));
+        setErrorMessage(errorData.error || "Failed to cancel prediction.");
+      }
+    } catch (err) {
+      console.error("Failed to cancel prediction:", err);
+      setErrorMessage("Error connecting to server.");
+    } finally {
+      setIsCancelling(false);
     }
   };
 
@@ -247,10 +322,8 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
     }
   };
 
-  const poolStatus = card.predictionPool?.status;
-
   return (
-    <div className="h-[430px] [perspective:1000px]">
+    <div className="h-[460px] [perspective:1000px]">
       <div
         className={`relative w-full h-full duration-500 [transform-style:preserve-3d] transition-transform ${
           isFlipped ? "[transform:rotateY(180deg)]" : ""
@@ -404,6 +477,11 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
                   Target Date (MM/DD/YYYY) <span className="text-rose-400">*</span>
                   {isDateLocked && <Lock className="w-3 h-3 text-amber-400" />}
                 </label>
+                {isOwner && (
+                  <span className="text-[10px] font-mono text-zinc-500">
+                    Cancels: {cancelCount}/{MAX_PREDICTION_CANCELS}
+                  </span>
+                )}
               </div>
 
               {isOwner && !isDateLocked ? (
@@ -423,7 +501,7 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
                   {targetDateInput && (
                     <p className="text-[9.5px] text-amber-400/90 font-mono flex items-center gap-1">
                       <AlertTriangle className="w-3 h-3 shrink-0" />
-                      Once saved, the prediction date cannot be changed.
+                      Can only be cancelled before the final target date ({remainingCancels} left).
                     </p>
                   )}
                 </div>
@@ -432,7 +510,7 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
                   <span>{formatDisplayTargetDate(targetDateInput)}</span>
                   {isDateLocked && (
                     <span className="text-[9px] uppercase tracking-wider font-mono bg-amber-500/10 text-amber-400 border border-amber-500/20 px-1.5 py-0.5 rounded">
-                      Locked
+                      {!isBeforeFinalDay && poolStatus === "OPEN" ? "Final Day Lock" : "Locked"}
                     </span>
                   )}
                 </div>
@@ -449,7 +527,7 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
 
           {isOwner ? (
             <div className="space-y-1.5">
-              {poolStatus && poolStatus !== "OPEN" && (
+              {poolStatus && poolStatus !== "OPEN" && poolStatus !== "CANCELLED" && (
                 <button
                   type="button"
                   onClick={handleSellCard}
@@ -462,6 +540,26 @@ export default function InteractiveCardItem({ card, isOwner }: InteractiveCardIt
                     : confirmSell
                     ? `Confirm Sale ($${card.priceUsd ?? 0})`
                     : `Sell Card ($${card.priceUsd ?? 0})`}
+                </button>
+              )}
+
+              {canCancelPrediction && (
+                <button
+                  type="button"
+                  onClick={handleCancelPrediction}
+                  disabled={isCancelling}
+                  className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    confirmCancel
+                      ? "bg-rose-600 hover:bg-rose-500 text-white"
+                      : "bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30"
+                  }`}
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  {isCancelling
+                    ? "Cancelling..."
+                    : confirmCancel
+                    ? "Confirm Cancel Prediction"
+                    : `Cancel Prediction (${remainingCancels} left)`}
                 </button>
               )}
 

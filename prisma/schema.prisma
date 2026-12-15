@@ -69,16 +69,17 @@ model Card {
 }
 
 model PurchaseLog {
-  id            String        @id @default(uuid())
-  userId        String
-  cardId        String
-  priceUsd      Float
-  solAmount     Float?
-  paymentMethod PaymentMethod
-  txSignature   String?
-  purchasedAt   DateTime      @default(now())
-  buyReason     String?
-  targetDate    String?
+  id                    String        @id @default(uuid())
+  userId                String
+  cardId                String
+  priceUsd              Float
+  solAmount             Float?
+  paymentMethod         PaymentMethod
+  txSignature           String?
+  purchasedAt           DateTime      @default(now())
+  buyReason             String?
+  targetDate            String?
+  predictionCancelCount Int           @default(0)
 
   user           User            @relation(fields: [userId], references: [id])
   card           Card            @relation(fields: [cardId], references: [id])
