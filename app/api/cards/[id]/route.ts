@@ -8,7 +8,7 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
-    const isAdmin = await verifyAdminRequest(req.headers.get("x-wallet-address"));
+    const isAdmin = await verifyAdminRequest();
     if (!isAdmin) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
@@ -119,27 +119,47 @@ export async function PUT(
 }
 
 export async function DELETE(
-  req: Request,
+  _req: Request,
   { params }: { params: { id: string } }
 ) {
   try {
-    const isAdmin = await verifyAdminRequest(req.headers.get("x-wallet-address"));
+    const isAdmin = await verifyAdminRequest();
     if (!isAdmin) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
 
     const cardId = params.id;
-
     if (!cardId) {
       return NextResponse.json({ error: "Card ID is required" }, { status: 400 });
     }
 
     const card = await prisma.card.findUnique({
       where: { id: cardId },
+      include: {
+        _count: {
+          select: { purchases: true },
+        },
+      },
     });
 
     if (!card) {
       return NextResponse.json({ error: "Card not found" }, { status: 404 });
+    }
+
+    const hasPurchaseHistory = card.isSold || card._count.purchases > 0;
+
+    if (hasPurchaseHistory) {
+      const archivedCard = await prisma.card.update({
+        where: { id: cardId },
+        data: { isActive: false },
+      });
+
+      return NextResponse.json({
+        success: true,
+        archived: true,
+        card: archivedCard,
+        message: "Card has purchase history and was deactivated instead of permanently deleted.",
+      });
     }
 
     if (card.imageUrl && card.imageUrl.includes("supabase.co/storage/v1/object/public/")) {
@@ -171,6 +191,7 @@ export async function DELETE(
 
     return NextResponse.json({
       success: true,
+      archived: false,
       message: "Card and associated storage image deleted successfully.",
     });
   } catch (error: any) {

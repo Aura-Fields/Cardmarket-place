@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
 import { createClient } from "@supabase/supabase-js";
+import { verifyAdminRequest } from "@/lib/adminAuth";
 
 const createSchema = z.object({
   title: z.string().min(1).max(120),
@@ -31,27 +30,8 @@ export async function GET(req: NextRequest) {
   }
 }
 
-async function requireAdmin() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user) return false;
-
-  const adminWallet = process.env.NEXT_PUBLIC_ADMIN_WALLET_ADDRESS;
-  const adminEmail = process.env.NEXT_PUBLIC_ADMIN_EMAIL_ADDRESS;
-
-  const userIdentifier = session.user.name || session.user.email;
-  const userRealEmail = session.user.email;
-
-  const isWalletAdmin = adminWallet && userIdentifier === adminWallet;
-  const isEmailAdmin =
-    adminEmail &&
-    userRealEmail === adminEmail &&
-    !userRealEmail.endsWith("@wallet.local");
-
-  return !!(isWalletAdmin || isEmailAdmin);
-}
-
 export async function POST(req: NextRequest) {
-  const isAdmin = await requireAdmin();
+  const isAdmin = await verifyAdminRequest();
   if (!isAdmin) {
     return NextResponse.json(
       { error: "Forbidden - Apenas administrador autorizado." },
@@ -114,7 +94,7 @@ export async function POST(req: NextRequest) {
     const contentType =
       imageFile.type || `image/${fileExtension === "jpg" ? "jpeg" : fileExtension}`;
 
-    const { data: uploadData, error: uploadError } = await supabase.storage
+    const { error: uploadError } = await supabase.storage
       .from("card-images")
       .upload(fileName, buffer, {
         contentType,
