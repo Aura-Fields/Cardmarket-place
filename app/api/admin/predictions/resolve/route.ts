@@ -4,16 +4,22 @@ import { verifyAdminRequest } from "@/lib/adminAuth";
 
 export async function POST(req: NextRequest) {
   try {
-    const isAdmin = await verifyAdminRequest(req.headers.get("x-wallet-address"));
+    const isAdmin = await verifyAdminRequest();
     if (!isAdmin) {
-      return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
+      return NextResponse.json(
+        { error: "Forbidden: Admin access required" },
+        { status: 403 }
+      );
     }
 
     const body = await req.json();
     const { predictionPoolId, outcome } = body; // outcome: "YES" ou "NO"
 
     if (!predictionPoolId || !["YES", "NO"].includes(outcome)) {
-      return NextResponse.json({ error: "Invalid prediction pool ID or outcome" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid prediction pool ID or outcome" },
+        { status: 400 }
+      );
     }
 
     const pool = await prisma.predictionPool.findUnique({
@@ -26,7 +32,10 @@ export async function POST(req: NextRequest) {
     });
 
     if (!pool) {
-      return NextResponse.json({ error: "Prediction pool not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Prediction pool not found" },
+        { status: 404 }
+      );
     }
 
     if (pool.status !== "OPEN") {
@@ -81,6 +90,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     console.error("Error in admin resolve pool:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
   }
 }
