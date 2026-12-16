@@ -6,9 +6,12 @@ import { verifyAdminRequest } from "@/lib/adminAuth";
 
 export async function GET(req: NextRequest) {
   try {
-    const isAdmin = await verifyAdminRequest(req.headers.get("x-wallet-address"));
+    const isAdmin = await verifyAdminRequest();
     if (!isAdmin) {
-      return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
+      return NextResponse.json(
+        { error: "Forbidden: Admin access required" },
+        { status: 403 }
+      );
     }
 
     const pools = await prisma.predictionPool.findMany({
@@ -30,6 +33,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(pools);
   } catch (error) {
     console.error("Error fetching admin pools:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
   }
 }
