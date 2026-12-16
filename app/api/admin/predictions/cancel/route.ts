@@ -4,9 +4,12 @@ import { verifyAdminRequest } from "@/lib/adminAuth";
 
 export async function POST(req: NextRequest) {
   try {
-    const isAdmin = await verifyAdminRequest(req.headers.get("x-wallet-address"));
+    const isAdmin = await verifyAdminRequest();
     if (!isAdmin) {
-      return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
+      return NextResponse.json(
+        { error: "Forbidden: Admin access required" },
+        { status: 403 }
+      );
     }
 
     const body = await req.json();
