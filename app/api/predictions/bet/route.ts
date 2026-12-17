@@ -1,15 +1,42 @@
 import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+
+async function getAuthenticatedUserId(): Promise<string | null> {
+  const session = await getServerSession(authOptions);
+  const rawEmail = session?.user?.email?.trim().toLowerCase();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
+
+  if (!rawEmail && !sessionUserId) return null;
+
+  const dbUser = await prisma.user.findFirst({
+    where: sessionUserId
+      ? { id: sessionUserId }
+      : { email: { equals: rawEmail!, mode: "insensitive" } },
+    select: { id: true },
+  });
+
+  return dbUser?.id ?? null;
+}
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { poolId, userId, choice, points } = body;
+    const authUserId = await getAuthenticatedUserId();
+    if (!authUserId) {
+      return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+    }
 
-    // Validação básica dos parâmetros
-    if (!poolId || !userId || !choice || points === undefined) {
+    const body = await req.json();
+    const { poolId, userId: requestedUserId, choice, points } = body;
+
+    if (requestedUserId && requestedUserId !== authUserId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    if (!poolId || !choice || points === undefined) {
       return NextResponse.json(
-        { error: "Missing required parameters (poolId, userId, choice, points)" },
+        { error: "Missing required parameters (poolId, choice, points)" },
         { status: 400 }
       );
     }
@@ -29,9 +56,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // Executa a transação para registrar o voto, atualizar o pool e impulsionar o valor da posição
     const result = await prisma.$transaction(async (tx) => {
-      // 1. Busca o pool e a compra/carta associada para garantir que existe
       const pool = await tx.predictionPool.findUnique({
         where: { id: poolId },
         include: {
@@ -42,20 +67,22 @@ export async function POST(req: Request) {
       });
 
       if (!pool) {
-        throw new Error("Prediction pool not found");
+        throw new Error("POOL_NOT_FOUND");
       }
 
-      // 2. Cria o registro do voto/previsão do usuário
+      if (pool.status !== "OPEN") {
+        throw new Error("POOL_CLOSED");
+      }
+
       const predictionVote = await tx.predictionBet.create({
         data: {
           poolId,
-          userId,
+          userId: authUserId,
           choice,
           amount: parsedPoints,
         },
       });
 
-      // 3. Atualiza os contadores do Pool (Total Sim/Não)
       const updatedPool = await tx.predictionPool.update({
         where: { id: poolId },
         data: {
@@ -64,8 +91,6 @@ export async function POST(req: Request) {
         },
       });
 
-      // 4. Impacto direto na valorização da posição/compra associada ao pool:
-      // Cada ponto investido soma peso no valuation da compra
       const valuationBoost = Math.round(parsedPoints * 0.5);
 
       const updatedPurchase = await tx.purchaseLog.update({
@@ -84,9 +109,15 @@ export async function POST(req: Request) {
       data: result,
     });
   } catch (error: any) {
+    if (error.message === "POOL_NOT_FOUND") {
+      return NextResponse.json({ error: "Prediction pool not found" }, { status: 404 });
+    }
+    if (error.message === "POOL_CLOSED") {
+      return NextResponse.json({ error: "This prediction pool is already closed" }, { status: 400 });
+    }
     console.error("Error processing prediction points:", error);
     return NextResponse.json(
-      { error: error.message || "Internal Server Error" },
+      { error: "Internal Server Error" },
       { status: 500 }
     );
   }

@@ -1,9 +1,9 @@
+export const dynamic = "force-dynamic";
+
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-
-export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
@@ -20,12 +20,7 @@ export async function GET(req: Request) {
     let voterUserId: string | null = null;
     if (sessionEmail) {
       const sessionUser = await prisma.user.findFirst({
-        where: {
-          email: {
-            equals: sessionEmail,
-            mode: "insensitive",
-          },
-        },
+        where: { email: { equals: sessionEmail, mode: "insensitive" } },
         select: { id: true },
       });
       voterUserId = sessionUser?.id || null;
@@ -36,7 +31,6 @@ export async function GET(req: Request) {
         OR: [
           { userId: userIdParam },
           { user: { id: userIdParam } },
-          { user: { email: { equals: userIdParam, mode: "insensitive" } } },
           { user: { walletAddress: userIdParam } },
           { card: { ownerAddress: userIdParam } },
         ],
@@ -44,9 +38,7 @@ export async function GET(req: Request) {
       include: {
         card: true,
         user: {
-          select: {
-            id: true,
-          },
+          select: { id: true },
         },
         predictionPool: true,
       },
@@ -62,17 +54,9 @@ export async function GET(req: Request) {
     if (voterUserId && poolIds.length > 0) {
       try {
         const bets = await prisma.predictionBet.findMany({
-          where: {
-            userId: voterUserId,
-            poolId: { in: poolIds },
-          },
-          select: {
-            poolId: true,
-            choice: true,
-            changesCount: true,
-          } as any,
+          where: { userId: voterUserId, poolId: { in: poolIds } },
+          select: { poolId: true, choice: true, changesCount: true } as any,
         });
-
         for (const b of bets as any[]) {
           userBetsByPoolId.set(b.poolId, {
             choice: b.choice,
@@ -81,21 +65,11 @@ export async function GET(req: Request) {
         }
       } catch {
         const bets = await prisma.predictionBet.findMany({
-          where: {
-            userId: voterUserId,
-            poolId: { in: poolIds },
-          },
-          select: {
-            poolId: true,
-            choice: true,
-          },
+          where: { userId: voterUserId, poolId: { in: poolIds } },
+          select: { poolId: true, choice: true },
         });
-
         for (const b of bets) {
-          userBetsByPoolId.set(b.poolId, {
-            choice: b.choice,
-            changesCount: 0,
-          });
+          userBetsByPoolId.set(b.poolId, { choice: b.choice, changesCount: 0 });
         }
       }
     }
@@ -105,7 +79,16 @@ export async function GET(req: Request) {
       const bet = pool ? userBetsByPoolId.get(pool.id) : null;
 
       return {
-        ...p,
+        id: p.id,
+        userId: p.userId,
+        cardId: p.cardId,
+        priceUsd: p.priceUsd,
+        paymentMethod: p.paymentMethod,
+        isListedForSale: p.isListedForSale,
+        resalePriceUsd: p.resalePriceUsd,
+        purchasedAt: p.purchasedAt,
+        card: p.card,
+        user: p.user,
         predictionPool: pool
           ? {
               ...pool,
