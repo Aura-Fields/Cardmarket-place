@@ -1,16 +1,21 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
-import { verifyAdminRequest } from "@/lib/admin";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 export async function GET() {
-  const adminCheck = await verifyAdminRequest();
-  if (!adminCheck.ok) {
-    return NextResponse.json(
-      { error: adminCheck.error },
-      { status: adminCheck.status }
-    );
+  const session = await getServerSession(authOptions);
+  const email = session?.user?.email?.trim().toLowerCase();
+
+  const adminList = (process.env.ADMIN_EMAILS || process.env.NEXT_PUBLIC_ADMIN_EMAILS || "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (!email || !adminList.includes(email)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   try {
