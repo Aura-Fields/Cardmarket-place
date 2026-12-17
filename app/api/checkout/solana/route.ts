@@ -122,11 +122,16 @@ export async function POST(req: NextRequest) {
     const { cardId, usdAmount, solAmount, txSignature, buyerWalletAddress, predictionText } =
       parsed.data;
 
+    // Fast-path idempotency check antes de consultar RPC
     const existingTx = await prisma.purchaseLog.findFirst({
       where: { txSignature },
+      select: { id: true },
     });
     if (existingTx) {
-      return NextResponse.json({ error: "Transaction already processed" }, { status: 409 });
+      return NextResponse.json(
+        { message: "Transaction already processed.", purchaseId: existingTx.id, txSignature },
+        { status: 200 }
+      );
     }
 
     const card = await prisma.card.findUnique({ where: { id: cardId } });
@@ -135,7 +140,7 @@ export async function POST(req: NextRequest) {
     }
 
     let confirmed = false;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 12; i++) {
       const status = await connection.getSignatureStatus(txSignature, {
         searchTransactionHistory: true,
       });
@@ -155,7 +160,7 @@ export async function POST(req: NextRequest) {
         break;
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await new Promise((resolve) => setTimeout(resolve, 1500));
     }
 
     if (!confirmed) {
@@ -206,6 +211,15 @@ export async function POST(req: NextRequest) {
     const candidateOwner = parseValidSolanaAddress(buyerWalletAddress) || onChainPayer;
 
     const result = await prisma.$transaction(async (tx) => {
+      // 1. Checagem de idempotência dentro da transação
+      const duplicateTx = await tx.purchaseLog.findFirst({
+        where: { txSignature },
+        select: { id: true, userId: true },
+      });
+      if (duplicateTx) {
+        return { purchaseLog: duplicateTx, userId: duplicateTx.userId, alreadyProcessed: true };
+      }
+
       const user = await tx.user.upsert({
         where: { email: rawEmail },
         update: {},
@@ -226,6 +240,20 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // 2. Lock atômico: só marca como vendido se isSold ainda for false no banco
+      const claimResult = await tx.card.updateMany({
+        where: { id: cardId, isSold: false },
+        data: {
+          isSold: true,
+          soldPriceUsd: usdAmount,
+          ...(safeOwnerAddress ? { ownerAddress: safeOwnerAddress } : {}),
+        },
+      });
+
+      if (claimResult.count === 0) {
+        throw new Error("CARD_ALREADY_SOLD");
+      }
+
       const purchaseLog = await tx.purchaseLog.create({
         data: {
           userId: user.id,
@@ -235,15 +263,6 @@ export async function POST(req: NextRequest) {
           paymentMethod: "SOLANA",
           txSignature,
           buyReason: predictionText || null,
-        },
-      });
-
-      await tx.card.update({
-        where: { id: cardId },
-        data: {
-          isSold: true,
-          soldPriceUsd: usdAmount,
-          ...(safeOwnerAddress ? { ownerAddress: safeOwnerAddress } : {}),
         },
       });
 
@@ -257,14 +276,16 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      return { purchaseLog, userId: user.id };
+      return { purchaseLog, userId: user.id, alreadyProcessed: false };
     });
 
-    await notifyFollowersOnPurchase({
-      actorId: result.userId,
-      cardTitle: card.title,
-      hasPrediction: Boolean(predictionText),
-    });
+    if (!result.alreadyProcessed) {
+      await notifyFollowersOnPurchase({
+        actorId: result.userId,
+        cardTitle: card.title,
+        hasPrediction: Boolean(predictionText),
+      });
+    }
 
     return NextResponse.json(
       {
@@ -274,7 +295,13 @@ export async function POST(req: NextRequest) {
       },
       { status: 200 }
     );
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.message === "CARD_ALREADY_SOLD") {
+      return NextResponse.json(
+        { error: "Card unavailable or already sold" },
+        { status: 409 }
+      );
+    }
     console.error("Error in checkout/solana:", error);
     return NextResponse.json(
       { error: "Internal server error" },

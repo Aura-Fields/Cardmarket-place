@@ -141,10 +141,11 @@ export async function POST(req: NextRequest) {
 
   if (event.type === "checkout.session.completed") {
     const session = event.data.object as Stripe.Checkout.Session;
+    const stripeSessionId = session.id;
     const cardId = session.metadata?.cardId;
     const userEmail =
-      session.metadata?.userEmail?.trim() ||
-      session.customer_details?.email?.trim() ||
+      session.metadata?.userEmail?.trim().toLowerCase() ||
+      session.customer_details?.email?.trim().toLowerCase() ||
       "";
     const predictionText = session.metadata?.predictionText?.trim() || "";
     const currency = (
@@ -187,61 +188,57 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      let user = await prisma.user.findUnique({
+      const user = await prisma.user.upsert({
         where: { email: userEmail },
+        update: {},
+        create: {
+          email: userEmail,
+          name: session.customer_details?.name || userEmail.split("@")[0],
+        },
       });
-
-      if (!user) {
-        user = await prisma.user.create({
-          data: {
-            email: userEmail,
-            name: session.customer_details?.name || userEmail.split("@")[0],
-          },
-        });
-      }
 
       if (user.walletAddress) {
         await migrateLinkedWalletPurchases(user.id, user.walletAddress);
       }
 
-      const existingPurchase = await prisma.purchaseLog.findFirst({
-        where: {
-          cardId,
-          userId: user.id,
-          paymentMethod: "STRIPE",
-        },
-      });
+      const txResult = await prisma.$transaction(
+        async (tx) => {
+          // 1. Idempotência por stripeSessionId ou compra já registrada para este card
+          const existingPurchase = await tx.purchaseLog.findFirst({
+            where: {
+              OR: [
+                { txSignature: stripeSessionId },
+                { cardId, paymentMethod: "STRIPE" },
+              ],
+            },
+            select: { id: true },
+          });
 
-      if (card.isSold || existingPurchase) {
-        if (!card.isSold) {
-          await prisma.card.update({
-            where: { id: cardId },
+          if (existingPurchase) {
+            return { alreadyProcessed: true };
+          }
+
+          // 2. Lock atômico no Card para impedir dupla venda simultânea
+          const claimResult = await tx.card.updateMany({
+            where: { id: cardId, isSold: false },
             data: {
               isSold: true,
               soldPriceUsd: priceUsd,
             },
           });
-        }
-        return NextResponse.json({ received: true, alreadyProcessed: true });
-      }
 
-      await prisma.$transaction(
-        async (tx) => {
+          if (claimResult.count === 0) {
+            return { alreadyProcessed: true };
+          }
+
           const purchase = await tx.purchaseLog.create({
             data: {
               userId: user.id,
               cardId,
               priceUsd,
               paymentMethod: "STRIPE",
+              txSignature: stripeSessionId,
               buyReason: predictionText || null,
-            },
-          });
-
-          await tx.card.update({
-            where: { id: cardId },
-            data: {
-              isSold: true,
-              soldPriceUsd: priceUsd,
             },
           });
 
@@ -254,12 +251,18 @@ export async function POST(req: NextRequest) {
               },
             });
           }
+
+          return { alreadyProcessed: false };
         },
         {
           maxWait: 10000,
           timeout: 20000,
         }
       );
+
+      if (txResult.alreadyProcessed) {
+        return NextResponse.json({ received: true, alreadyProcessed: true });
+      }
 
       await notifyFollowersOnStripePurchase({
         actorId: user.id,
