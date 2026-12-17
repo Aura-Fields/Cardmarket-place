@@ -71,10 +71,17 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    if (!pool || pool.status !== "OPEN") {
+    if (!pool) {
       return NextResponse.json(
-        { error: "Prediction pool not found or closed" },
+        { error: "Prediction pool not found" },
         { status: 404 }
+      );
+    }
+
+    if (pool.status !== "OPEN") {
+      return NextResponse.json(
+        { error: "This prediction pool is already closed" },
+        { status: 400 }
       );
     }
 
@@ -102,6 +109,8 @@ export async function POST(req: NextRequest) {
           remainingChanges: Math.max(0, MAX_VOTE_CHANGES - currentChanges),
           maxChanges: MAX_VOTE_CHANGES,
           isResolutionDay,
+          totalYes: pool.totalYes,
+          totalNo: pool.totalNo,
         });
       }
 
@@ -126,12 +135,22 @@ export async function POST(req: NextRequest) {
 
       const nextChangesCount = currentChanges + 1;
 
-      await prisma.predictionBet.update({
-        where: { id: existingBet.id },
-        data: {
-          choice: vote,
-          changesCount: nextChangesCount,
-        } as any,
+      const updatedPool = await prisma.$transaction(async (tx) => {
+        await tx.predictionBet.update({
+          where: { id: existingBet.id },
+          data: {
+            choice: vote,
+            changesCount: nextChangesCount,
+          } as any,
+        });
+
+        return tx.predictionPool.update({
+          where: { id: predictionPoolId },
+          data: {
+            totalYes: vote === "YES" ? { increment: 1 } : { decrement: 1 },
+            totalNo: vote === "NO" ? { increment: 1 } : { decrement: 1 },
+          },
+        });
       });
 
       return NextResponse.json({
@@ -142,6 +161,8 @@ export async function POST(req: NextRequest) {
         remainingChanges: Math.max(0, MAX_VOTE_CHANGES - nextChangesCount),
         maxChanges: MAX_VOTE_CHANGES,
         isResolutionDay,
+        totalYes: updatedPool.totalYes,
+        totalNo: updatedPool.totalNo,
       });
     }
 
@@ -155,14 +176,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await prisma.predictionBet.create({
-      data: {
-        poolId: predictionPoolId,
-        userId: user.id,
-        choice: vote,
-        amount: 0,
-        changesCount: 0,
-      } as any,
+    const updatedPool = await prisma.$transaction(async (tx) => {
+      await tx.predictionBet.create({
+        data: {
+          poolId: predictionPoolId,
+          userId: user.id,
+          choice: vote,
+          amount: 0,
+          changesCount: 0,
+        } as any,
+      });
+
+      return tx.predictionPool.update({
+        where: { id: predictionPoolId },
+        data: {
+          totalYes: vote === "YES" ? { increment: 1 } : undefined,
+          totalNo: vote === "NO" ? { increment: 1 } : undefined,
+        },
+      });
     });
 
     return NextResponse.json({
@@ -173,6 +204,8 @@ export async function POST(req: NextRequest) {
       remainingChanges: MAX_VOTE_CHANGES,
       maxChanges: MAX_VOTE_CHANGES,
       isResolutionDay,
+      totalYes: updatedPool.totalYes,
+      totalNo: updatedPool.totalNo,
     });
   } catch (error: any) {
     console.error("Error casting vote:", error);
