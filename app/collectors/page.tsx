@@ -11,6 +11,8 @@ import {
   Search,
   ExternalLink,
   Layers,
+  Copy,
+  Check,
 } from "lucide-react";
 
 interface CollectorItem {
@@ -40,6 +42,20 @@ export default function CollectorsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [pendingIds, setPendingIds] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  async function handleCopyId(id: string) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopiedId(id);
+      setTimeout(() => {
+        setCopiedId((prev) => (prev === id ? null : prev));
+      }, 2000);
+    } catch {
+      // Fallback silencioso
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -81,7 +97,6 @@ export default function CollectorsPage() {
         if (!active) return;
         setCollectors(normalized);
 
-        // Hidrata contadores e estado de follow via /api/follow para cada colecionador
         const enriched = await Promise.all(
           normalized.map(async (collector) => {
             try {
@@ -222,7 +237,7 @@ export default function CollectorsPage() {
     if (!q) return collectors;
     return collectors.filter((c) => {
       const alias = formatPublicAlias(c.id).toLowerCase();
-      return alias.includes(q);
+      return alias.includes(q) || c.id.toLowerCase().includes(q);
     });
   }, [collectors, search]);
 
@@ -247,7 +262,7 @@ export default function CollectorsPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search Collector #XXXX..."
+              placeholder="Search Collector #XXXX or ID..."
               className="w-full bg-zinc-900/70 border border-zinc-800 focus:border-amber-500/50 rounded-lg pl-9 pr-3 py-2 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 outline-none transition"
             />
           </div>
@@ -270,10 +285,15 @@ export default function CollectorsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredCollectors.map((collector) => {
               const alias = formatPublicAlias(collector.id);
+              const shortId =
+                collector.id.length > 14
+                  ? `${collector.id.slice(0, 6)}...${collector.id.slice(-4)}`
+                  : collector.id;
               const isSelf =
                 currentActorId !== "" &&
                 currentActorId.toLowerCase() === collector.id.toLowerCase();
               const isPending = Boolean(pendingIds[collector.id]);
+              const isCopied = copiedId === collector.id;
 
               return (
                 <div
@@ -299,9 +319,24 @@ export default function CollectorsPage() {
                             </span>
                           )}
                         </div>
-                        <p className="text-xs font-mono text-zinc-500 truncate">
-                          Verified Oracle Collector
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyId(collector.id)}
+                          title={`Copy full collector ID: ${collector.id}`}
+                          className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-mono text-zinc-400 hover:text-amber-400 transition cursor-pointer"
+                        >
+                          {isCopied ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" />
+                              <span className="text-emerald-400">Copied!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>{shortId}</span>
+                            </>
+                          )}
+                        </button>
                       </div>
                     </div>
 
