@@ -31,8 +31,9 @@ export async function GET(req: Request) {
         OR: [
           { userId: userIdParam },
           { user: { id: userIdParam } },
-          { user: { walletAddress: userIdParam } },
-          { card: { ownerAddress: userIdParam } },
+          { user: { walletAddress: { equals: userIdParam, mode: "insensitive" } } },
+          { user: { email: { equals: userIdParam, mode: "insensitive" } } },
+          { card: { ownerAddress: { equals: userIdParam, mode: "insensitive" } } },
         ],
       },
       include: {

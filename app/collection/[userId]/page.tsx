@@ -13,6 +13,8 @@ import {
   Layers,
   UserPlus,
   UserCheck,
+  Copy,
+  Check,
 } from "lucide-react";
 import RatingStars from "@/components/RatingStars";
 import InteractiveCardItem from "@/components/InteractiveCardItem";
@@ -49,6 +51,18 @@ export default function CollectionPage() {
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
   const [followLoading, setFollowLoading] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+
+  async function handleCopyId() {
+    if (!userId) return;
+    try {
+      await navigator.clipboard.writeText(userId);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      // Fallback silencioso
+    }
+  }
 
   useEffect(() => {
     async function fetchUserCollection() {
@@ -207,6 +221,8 @@ export default function CollectionPage() {
   }, [cards, filter]);
 
   const publicAlias = formatPublicAlias(userId);
+  const shortId =
+    userId.length > 14 ? `${userId.slice(0, 6)}...${userId.slice(-4)}` : userId;
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 p-8">
@@ -233,6 +249,26 @@ export default function CollectionPage() {
                   <span className="text-[10px] bg-amber-500/20 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded-full font-mono">
                     Your Collection
                   </span>
+                )}
+                {userId && (
+                  <button
+                    type="button"
+                    onClick={handleCopyId}
+                    title={`Copy full collector ID: ${userId}`}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-300 hover:text-amber-400 transition cursor-pointer"
+                  >
+                    {copiedId ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        <span className="text-emerald-400">Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>{shortId}</span>
+                      </>
+                    )}
+                  </button>
                 )}
               </div>
               <p className="text-xs text-zinc-400 font-mono mt-0.5">

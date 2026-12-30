@@ -91,7 +91,6 @@ export default function Header() {
 
     const walletAddress = publicKey.toBase58();
 
-    // 1. Se a sessão já possui exatamente essa carteira vinculada, não pede assinatura novamente
     if (sessionUser?.walletAddress === walletAddress) {
       if (typeof window !== "undefined") {
         window.sessionStorage.setItem(VERIFIED_WALLET_STORAGE_KEY, walletAddress);
@@ -99,7 +98,6 @@ export default function Header() {
       return;
     }
 
-    // 2. Se esta carteira já foi verificada nesta aba, evita re-disparar após router.refresh()
     if (typeof window !== "undefined") {
       const alreadyVerified = window.sessionStorage.getItem(VERIFIED_WALLET_STORAGE_KEY);
       if (alreadyVerified === walletAddress) {
@@ -107,7 +105,6 @@ export default function Header() {
       }
     }
 
-    // 3. Impede duas solicitações simultâneas enquanto o popup da extensão está aberto
     if (signingInFlightRef.current === walletAddress) return;
     signingInFlightRef.current = walletAddress;
 
@@ -252,12 +249,50 @@ export default function Header() {
     }
   }
 
-  function handleSearch(e: React.FormEvent) {
+  async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    if (searchQuery.trim()) {
-      router.push(`/collection/${encodeURIComponent(searchQuery.trim())}`);
-      setSearchQuery("");
+    const raw = searchQuery.trim();
+    if (!raw) return;
+
+    setSearchQuery("");
+
+    if (raw.length >= 25 && !raw.includes(" ")) {
+      router.push(`/collection/${encodeURIComponent(raw)}`);
+      return;
     }
+
+    try {
+      const res = await fetch("/api/collectors", { cache: "no-store" });
+      if (res.ok) {
+        const list = await res.json();
+        const normalized = raw
+          .toLowerCase()
+          .replace(/^collector\s*#?/, "")
+          .replace(/^#/, "");
+
+        const match = Array.isArray(list)
+          ? list.find((c: any) => {
+              const id = String(c.id || "").toLowerCase();
+              const name = String(c.name || "").toLowerCase();
+              return (
+                id === raw.toLowerCase() ||
+                name === raw.toLowerCase() ||
+                (normalized.length > 0 && id.endsWith(normalized)) ||
+                (normalized.length > 0 && name.endsWith(normalized))
+              );
+            })
+          : null;
+
+        if (match?.id) {
+          router.push(`/collection/${encodeURIComponent(match.id)}`);
+          return;
+        }
+      }
+    } catch {
+      // Fallback para navegação direta
+    }
+
+    router.push(`/collection/${encodeURIComponent(raw)}`);
   }
 
   async function handleSignOut() {
@@ -299,7 +334,7 @@ export default function Header() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
             <input
               type="text"
-              placeholder="Search wallet or ID..."
+              placeholder="Search wallet, ID or Collector #..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-zinc-900/80 border border-zinc-800 rounded-lg pl-9 pr-4 py-1.5 text-sm text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-700 transition"
