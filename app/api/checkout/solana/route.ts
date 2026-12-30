@@ -128,6 +128,11 @@ export async function POST(req: NextRequest) {
       select: { id: true },
     });
     if (existingTx) {
+      console.log("[checkout/solana] Duplicate tx skipped (fast-path):", {
+        purchaseId: existingTx.id,
+        cardId,
+        txSignature,
+      });
       return NextResponse.json(
         { message: "Transaction already processed.", purchaseId: existingTx.id, txSignature },
         { status: 200 }
@@ -286,6 +291,16 @@ export async function POST(req: NextRequest) {
         hasPrediction: Boolean(predictionText),
       });
     }
+
+    console.log("[checkout/solana] Purchase verified:", {
+      purchaseId: result.purchaseLog.id,
+      userId: result.userId,
+      cardId,
+      usdAmount,
+      solAmount,
+      txSignature,
+      alreadyProcessed: result.alreadyProcessed,
+    });
 
     return NextResponse.json(
       {
