@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   ShieldAlert,
   CheckCircle2,
@@ -14,6 +15,9 @@ import {
   Calendar,
   Search,
   Users,
+  ExternalLink,
+  FileText,
+  X,
 } from "lucide-react";
 
 type FilterTab = "ALL" | "READY" | "UPCOMING" | "RESOLVED";
@@ -99,6 +103,7 @@ export default function AdminPredictionsPage() {
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterTab>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedPool, setSelectedPool] = useState<any | null>(null);
 
   useEffect(() => {
     if (status === "loading") return;
@@ -262,8 +267,9 @@ export default function AdminPredictionsPage() {
       const card = purchase.card || {};
       const title = (card.title || purchase.cardTitle || "").toLowerCase();
       const reason = (purchase.buyReason || "").toLowerCase();
+      const desc = (card.description || "").toLowerCase();
       const id = (pool.id || "").toLowerCase();
-      return title.includes(q) || reason.includes(q) || id.includes(q);
+      return title.includes(q) || reason.includes(q) || desc.includes(q) || id.includes(q);
     });
   }, [enrichedPools, filter, searchQuery]);
 
@@ -290,9 +296,21 @@ export default function AdminPredictionsPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs font-mono">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+            <Link
+              href="/admin"
+              className="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition"
+            >
+              Cards
+            </Link>
+            <Link
+              href="/admin/purchases"
+              className="px-3 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 transition"
+            >
+              Purchase Logs
+            </Link>
             <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300">
-              Ready to Resolve: <strong>{counts.ready}</strong>
+              Ready: <strong>{counts.ready}</strong>
             </div>
             <div className="px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300">
               Future Open: <strong>{counts.upcoming}</strong>
@@ -374,7 +392,12 @@ export default function AdminPredictionsPage() {
                   >
                     <div className="flex items-start gap-4 flex-1">
                       {/* Card Thumbnail */}
-                      <div className="w-14 h-20 rounded-lg bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPool(pool)}
+                        title="View full card description"
+                        className="w-14 h-20 rounded-lg bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0 hover:border-amber-500/50 transition cursor-pointer"
+                      >
                         {cardImage ? (
                           <img
                             src={cardImage}
@@ -386,7 +409,7 @@ export default function AdminPredictionsPage() {
                             No img
                           </div>
                         )}
-                      </div>
+                      </button>
 
                       <div className="space-y-2.5 flex-1 min-w-0">
                         {/* Badges */}
@@ -423,14 +446,45 @@ export default function AdminPredictionsPage() {
                           )}
                         </div>
 
-                        {/* Title & Thesis */}
-                        <h3 className="font-bold text-base text-zinc-100 truncate">
-                          {card.title || purchase.cardTitle || "Custom Card"}
-                        </h3>
+                        {/* Title (clickable for full description) & quick actions */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPool(pool)}
+                            className="font-bold text-base text-zinc-100 hover:text-amber-300 transition text-left cursor-pointer"
+                          >
+                            {card.title || purchase.cardTitle || "Custom Card"}
+                          </button>
 
-                        <p className="text-xs text-zinc-400 italic bg-zinc-950 p-2.5 rounded border border-zinc-800/80">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPool(pool)}
+                            className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 transition cursor-pointer"
+                          >
+                            <FileText className="w-3 h-3" />
+                            Full Description
+                          </button>
+
+                          {ownerId && (
+                            <a
+                              href={`/collection/${encodeURIComponent(ownerId)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-sky-300 border border-zinc-700 transition"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              Collection
+                            </a>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPool(pool)}
+                          className="w-full text-left text-xs text-zinc-400 italic bg-zinc-950 p-2.5 rounded border border-zinc-800/80 hover:border-amber-500/40 transition cursor-pointer"
+                        >
                           &quot;{purchase.buyReason || "No thesis provided"}&quot;
-                        </p>
+                        </button>
 
                         {/* Metadata */}
                         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs font-mono text-zinc-400">
@@ -520,6 +574,97 @@ export default function AdminPredictionsPage() {
           )}
         </div>
       </main>
+
+      {/* Full Description Modal */}
+      {selectedPool && (() => {
+        const purchase = selectedPool.purchase || {};
+        const card = purchase.card || {};
+        const cardImage = card.imageUrl || card.image || purchase.cardImage;
+        const ownerId = purchase.userId || purchase.user?.id;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setSelectedPool(null)}
+          >
+            <div
+              className="w-full max-w-2xl bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800">
+                <h2 className="text-lg font-bold text-zinc-100 pr-4">
+                  {card.title || purchase.cardTitle || "Custom Card"}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPool(null)}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+                <div className="flex flex-col sm:flex-row gap-5">
+                  <div className="w-28 h-40 rounded-lg bg-zinc-950 border border-zinc-800 overflow-hidden shrink-0">
+                    {cardImage ? (
+                      <img
+                        src={cardImage}
+                        alt={card.title || "Card"}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-xs font-mono text-zinc-600">
+                        No img
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3 flex-1 min-w-0">
+                    <div>
+                      <div className="text-[11px] font-mono uppercase text-zinc-500 mb-1">
+                        Full Card Description
+                      </div>
+                      <p className="text-sm text-zinc-200 whitespace-pre-wrap leading-relaxed bg-zinc-950 p-3 rounded-lg border border-zinc-800">
+                        {card.description || "No card description registered."}
+                      </p>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] font-mono uppercase text-zinc-500 mb-1">
+                        Collector Prediction Thesis
+                      </div>
+                      <p className="text-sm text-amber-200/90 italic whitespace-pre-wrap bg-zinc-950 p-3 rounded-lg border border-zinc-800">
+                        &quot;{purchase.buyReason || "No thesis provided"}&quot;
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-zinc-800 text-xs font-mono text-zinc-400">
+                  <div className="flex flex-wrap gap-4">
+                    <span>Owner: {formatPublicAlias(ownerId)}</span>
+                    <span>Target Date: {purchase.targetDate || "N/A"}</span>
+                    <span>Stake: ${purchase.priceUsd ?? 0}</span>
+                  </div>
+
+                  {ownerId && (
+                    <a
+                      href={`/collection/${encodeURIComponent(ownerId)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 transition"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Open Collector Page
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

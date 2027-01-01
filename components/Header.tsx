@@ -448,6 +448,12 @@ export default function Header() {
               >
                 <ShieldAlert className="w-4 h-4" /> Admin Pools
               </Link>
+              <Link
+                href="/admin/purchases"
+                className="text-xs font-medium bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 text-zinc-200 py-2 px-3 rounded-md transition flex items-center gap-1.5"
+              >
+                Logs
+              </Link>
             </div>
           )}
 
